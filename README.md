@@ -98,6 +98,34 @@ To serve the built UI from the backend without Docker, run `npm run build` and s
 
 ---
 
+## Running inside VS Code with your GitHub Copilot subscription
+
+The `vscode-extension/` folder holds a companion extension. It opens the app in VS Code's integrated
+browser and lets the assistant use the **GitHub Copilot** models (including Claude models that Copilot
+offers) through the VS Code Language Model API, so **no API key is needed**.
+
+```bash
+cd vscode-extension && npm install && npm run compile && npm run package
+code --install-extension devops-ai-bridge-0.1.0.vsix      # then: Developer: Reload Window
+```
+
+1. Start the app: **DevOps AI: Start Server**, or the command under Local development.
+2. Run **DevOps AI: Authorize Copilot Access** once and accept VS Code's consent prompt.
+3. Run **DevOps AI: Open Assistant** (or click **DevOps AI** in the status bar). The app opens in a
+   Simple Browser tab.
+4. In the app, go to Integrations → AI Model and set **Provider = GitHub Copilot via VS Code** and
+   **Model ID = `auto`** (or a family name from **DevOps AI: List Copilot Models**). Then *Save & test*.
+
+Notes:
+- The backend and VS Code must run on the same machine. The extension listens on `127.0.0.1` only,
+  uses a random token stored in `~/.devops-ai/bridge.json`, and rejects requests from web pages.
+- Usage counts against your Copilot plan's request limits. Which models you get depends on your plan
+  and your organisation's Copilot policies.
+- Copilot models have smaller context windows than Claude via the API, so tool results are capped at
+  24k characters for this provider.
+- A **Claude.ai (Pro/Max) subscription cannot be used here**. It covers Claude's own apps and Claude
+  Code, not third-party apps. Use an API key, or Claude through Copilot as described above.
+
 ## Credentials: least-privilege setup
 
 | System | What to create | Minimum permissions |
