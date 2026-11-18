@@ -1,0 +1,116 @@
+"""Shared plumbing for integration clients."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
+
+import httpx
+
+from ..config import get_settings
+from ..logging_config import get_logger
+
+log = get_logger(__name__)
+
+
+class IntegrationError(Exception):
+    """Raised for any failure talking to an external system. Message is safe to show users."""
+
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+@dataclass
+class ConnectionConfig:
+    """Decrypted, in-memory view of a :class:`app.db.Connection`. Never serialised to clients."""
+
+    name: str
+    kind: str
+    base_url: str
+    username: str | None = None
+    secret: str | None = None
+    verify_ssl: bool = True
+    options: dict[str, Any] = field(default_factory=dict)
+
+
+class BaseIntegration:
+    """Base class. Subclasses MUST be read-only except for methods listed in ``WRITE_METHODS``,
+    which are only ever invoked by :mod:`app.services.actions` after explicit human approval."""
+
+    kind: ClassVar[str] = ""
+    display_name: ClassVar[str] = ""
+    WRITE_METHODS: ClassVar[set[str]] = set()
+
+    def __init__(self, cfg: ConnectionConfig):
+        self.cfg = cfg
+        s = get_settings()
+        self._client = httpx.AsyncClient(
+            base_url=cfg.base_url.rstrip("/"),
+            verify=cfg.verify_ssl,
+            timeout=s.http_timeout_seconds,
+            headers=self.auth_headers(),
+            auth=self.auth(),
+            follow_redirects=True,
+        )
+
+    # --- auth hooks ---------------------------------------------------------------------------
+    def auth_headers(self) -> dict[str, str]:
+        return {}
+
+    def auth(self) -> httpx.Auth | tuple[str, str] | None:
+        return None
+
+    # --- lifecycle ------------------------------------------------------------------------------
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.aclose()
+
+    async def test_connection(self) -> str:
+        """Return a human-readable success message or raise IntegrationError."""
+        raise NotImplementedError
+
+    # --- HTTP helpers ---------------------------------------------------------------------------
+    async def _request(self, method: str, path: str, **kw) -> httpx.Response:
+        if method.upper() != "GET" and not kw.pop("_write_ok", False):
+            # Defence in depth: integrations are read-only unless called from the approval executor.
+            raise IntegrationError(f"Refusing non-GET request {method} {path}: integrations are read-only")
+        try:
+            resp = await self._client.request(method, path, **kw)
+        except httpx.TimeoutException as exc:
+            raise IntegrationError(f"{self.display_name} '{self.cfg.name}': request timed out ({path})") from exc
+        except httpx.RequestError as exc:
+            raise IntegrationError(f"{self.display_name} '{self.cfg.name}': connection error: {exc}") from exc
+        log.debug("integration.http", kind=self.kind, conn=self.cfg.name, method=method, path=path,
+                  status=resp.status_code)
+        if resp.status_code in (401, 403):
+            raise IntegrationError(
+                f"{self.display_name} '{self.cfg.name}': access denied ({resp.status_code}) - check credentials/permissions",
+                resp.status_code,
+            )
+        if resp.status_code == 404:
+            raise IntegrationError(f"{self.display_name} '{self.cfg.name}': not found: {path}", 404)
+        if resp.status_code >= 400:
+            raise IntegrationError(
+                f"{self.display_name} '{self.cfg.name}': HTTP {resp.status_code} for {path}: {resp.text[:300]}",
+                resp.status_code,
+            )
+        return resp
+
+    async def get_json(self, path: str, **params) -> Any:
+        resp = await self._request("GET", path, params={k: v for k, v in params.items() if v is not None})
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise IntegrationError(
+                f"{self.display_name} '{self.cfg.name}': expected JSON from {path} (got {resp.headers.get('content-type')})"
+            ) from exc
+
+    async def get_text(self, path: str, **params) -> str:
+        resp = await self._request("GET", path, params={k: v for k, v in params.items() if v is not None})
+        return resp.text
