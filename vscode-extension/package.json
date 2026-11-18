@@ -1,0 +1,55 @@
+{
+  "name": "devops-ai-bridge",
+  "displayName": "DevOps AI Assistant (Copilot bridge)",
+  "description": "Opens the DevOps AI Assistant inside VS Code and lets it use your GitHub Copilot language models (VS Code Language Model API) instead of an API key.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": ["AI", "Other"],
+  "main": "./out/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "devopsAi.open", "title": "DevOps AI: Open Assistant" },
+      { "command": "devopsAi.startServer", "title": "DevOps AI: Start Server" },
+      { "command": "devopsAi.listModels", "title": "DevOps AI: List Copilot Models" },
+      { "command": "devopsAi.authorize", "title": "DevOps AI: Authorize Copilot Access" },
+      { "command": "devopsAi.restartBridge", "title": "DevOps AI: Restart Copilot Bridge" }
+    ],
+    "configuration": {
+      "title": "DevOps AI Assistant",
+      "properties": {
+        "devopsAi.appUrl": {
+          "type": "string",
+          "default": "http://localhost:8000",
+          "description": "URL of the running DevOps AI Assistant."
+        },
+        "devopsAi.bridgePort": {
+          "type": "number",
+          "default": 47821,
+          "description": "Local port (127.0.0.1 only) for the Copilot bridge the backend calls."
+        },
+        "devopsAi.serverCommand": {
+          "type": "string",
+          "default": "",
+          "description": "Command used by 'DevOps AI: Start Server'. Empty = run uvicorn from <workspace>/backend/.venv."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -w -p .",
+    "package": "vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "1.100.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.6.0"
+  }
+}

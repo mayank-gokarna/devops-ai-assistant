@@ -148,6 +148,10 @@ class AnthropicProvider(LLMProvider):
 
 def friendly_error(exc: Exception) -> str:
     """Map SDK exceptions (most specific first) to user-facing messages."""
+    from .vscode_bridge import BridgeError
+
+    if isinstance(exc, BridgeError):
+        return str(exc)
     if isinstance(exc, anthropic.AuthenticationError):
         return "Anthropic API key is invalid. Update it under Integrations -> AI Model."
     if isinstance(exc, anthropic.PermissionDeniedError):
