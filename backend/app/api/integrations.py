@@ -170,6 +170,7 @@ def get_llm(_: User = Depends(require(Perm.VIEW)), db: Session = Depends(get_db)
             "suggested_models": {
                 "anthropic": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
                 "openai_compatible": ["llama3.1:70b", "qwen2.5:32b"],
+                "vscode_lm": ["auto", "claude-sonnet-4", "gpt-4.1", "gpt-4o"],
             },
             "allow_write_actions": get_settings().allow_write_actions}
 
