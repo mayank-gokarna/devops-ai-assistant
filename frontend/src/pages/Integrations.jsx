@@ -3,6 +3,16 @@ import { api, ago, qs } from "../api.js";
 import { Badge, ErrorBox, Loading, Modal, useApi } from "../components/common.jsx";
 
 const ICONS = { jenkins: "J", github: "GH", gitlab: "GL", argocd: "A" };
+const PROVIDER_LABELS = {
+  anthropic: "Anthropic API (Claude) — API key",
+  vscode_lm: "GitHub Copilot via VS Code — Copilot subscription",
+  openai_compatible: "OpenAI-compatible endpoint (Ollama, vLLM…)",
+};
+const BASE_URL_LABELS = {
+  anthropic: "Base URL (optional gateway/proxy)",
+  vscode_lm: "Bridge URL (optional — auto-detected from the extension)",
+  openai_compatible: "Base URL (e.g. http://localhost:11434/v1)",
+};
 
 function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
   const [form, setForm] = useState(() => ({
@@ -122,8 +132,12 @@ function LLMSettings({ canManage }) {
     <div>
       <div className="grid grid-2" style={{ gap: 12 }}>
         <label className="field"><span>Provider</span>
-          <select value={form.provider} disabled={!canManage} onChange={(e) => set("provider", e.target.value)}>
-            {data.providers.map((p) => <option key={p} value={p}>{p === "anthropic" ? "Anthropic (Claude)" : "OpenAI-compatible endpoint (Ollama, vLLM…)"}</option>)}
+          <select value={form.provider} disabled={!canManage} onChange={(e) => {
+            const p = e.target.value;
+            // Model IDs differ per provider - switch to that provider's first suggestion.
+            setForm((f) => ({ ...f, provider: p, model: (data.suggested_models[p] || [])[0] || f.model }));
+          }}>
+            {data.providers.map((p) => <option key={p} value={p}>{PROVIDER_LABELS[p] || p}</option>)}
           </select>
         </label>
         <label className="field"><span>Model ID</span>
@@ -140,15 +154,26 @@ function LLMSettings({ canManage }) {
         <label className="field"><span>Max output tokens</span>
           <input type="number" min={1024} max={128000} value={form.max_tokens} disabled={!canManage} onChange={(e) => set("max_tokens", e.target.value)} />
         </label>
-        <label className="field"><span>{form.provider === "anthropic" ? "Base URL (optional gateway/proxy)" : "Base URL (e.g. http://localhost:11434/v1)"}</span>
+        <label className="field"><span>{BASE_URL_LABELS[form.provider] || "Base URL"}</span>
           <input type="url" value={form.base_url} disabled={!canManage} onChange={(e) => set("base_url", e.target.value)} />
         </label>
-        <label className="field"><span>API key</span>
-          <input type="password" autoComplete="new-password" disabled={!canManage}
-            placeholder={data.api_key_set ? `Stored (${data.api_key_masked}, from ${data.api_key_source}) — leave blank to keep` : "Not set"}
-            value={form.api_key} onChange={(e) => set("api_key", e.target.value)} />
-        </label>
+        {form.provider !== "vscode_lm" && (
+          <label className="field"><span>API key</span>
+            <input type="password" autoComplete="new-password" disabled={!canManage}
+              placeholder={data.api_key_set ? `Stored (${data.api_key_masked}, from ${data.api_key_source}) — leave blank to keep` : "Not set"}
+              value={form.api_key} onChange={(e) => set("api_key", e.target.value)} />
+          </label>
+        )}
       </div>
+      {form.provider === "vscode_lm" && (
+        <div className="alert info">
+          Uses the models of your <b>GitHub Copilot</b> subscription through VS Code — no API key needed.
+          Requires the <b>DevOps AI Assistant (Copilot bridge)</b> extension running in VS Code on this machine.
+          Model ID <code>auto</code> picks a Claude Sonnet model when Copilot offers one; run
+          “DevOps AI: List Copilot Models” in VS Code to see the exact names. Usage counts against your Copilot plan's
+          request limits.
+        </div>
+      )}
       {form.provider === "anthropic" && (
         <label className="check"><input type="checkbox" checked={form.fallbacks} disabled={!canManage} onChange={(e) => set("fallbacks", e.target.checked)} />
           Retry on a fallback model if the primary model declines a request (supported models only)</label>
