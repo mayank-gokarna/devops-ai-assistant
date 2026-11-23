@@ -24,6 +24,8 @@ function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
     verify_ssl: existing?.verify_ssl ?? true,
     enabled: existing?.enabled ?? true,
     options: existing?.options || {},
+    sso_cookie: "",
+    clear_sso_cookie: false,
   }));
   const [test, setTest] = useState(null);
   const [error, setError] = useState(null);
@@ -40,7 +42,8 @@ function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
         if (arr.length) options[o.key] = arr;
       } else if (v) options[o.key] = String(v).trim();
     }
-    return { ...form, options, username: form.username || null, secret: form.secret || null };
+    return { ...form, options, username: form.username || null, secret: form.secret || null,
+             sso_cookie: form.sso_cookie.trim() || null };
   };
 
   const runTest = async () => {
@@ -87,6 +90,30 @@ function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
             onChange={(e) => setOpt(o.key, e.target.value)} />
         </label>
       ))}
+      <details className="card" style={{ padding: "8px 12px", marginBottom: 12, background: "var(--panel-2)" }}
+        open={!!existing?.sso_cookie_set}>
+        <summary style={{ cursor: "pointer", fontWeight: 500 }}>
+          Behind an SSO sign-in page? (e.g. AWS Cognito) {existing?.sso_cookie_set && <Badge value="session cookie stored" tone="info" />}
+        </summary>
+        <div className="help" style={{ margin: "8px 0" }}>
+          Temporary workaround when a login proxy blocks API tokens. Sign in to the site in your browser, open
+          DevTools (F12) → <b>Network</b>, reload, click any request to this host, and copy the whole
+          <b> Cookie</b> request header. Only <code>AWSELBAuthSessionCookie-*</code> values are kept; everything else
+          (including the app's own login cookie) is discarded, so the API token above still controls access.
+          The cookie expires with your SSO session; paste a fresh one when the test says it has expired.
+        </div>
+        <label className="field" style={{ marginBottom: 6 }}><span>Session cookie</span>
+          <textarea rows={3} autoComplete="off" spellCheck={false} className="mono"
+            placeholder={existing?.sso_cookie_set ? "Stored (encrypted) — leave blank to keep, or paste a fresh one" : "AWSELBAuthSessionCookie-0=...; AWSELBAuthSessionCookie-1=..."}
+            value={form.sso_cookie} onChange={(e) => set("sso_cookie", e.target.value)} />
+        </label>
+        {existing?.sso_cookie_set && (
+          <label className="check" style={{ marginBottom: 4 }}>
+            <input type="checkbox" checked={form.clear_sso_cookie} onChange={(e) => set("clear_sso_cookie", e.target.checked)} />
+            Remove the stored session cookie
+          </label>
+        )}
+      </details>
       <label className="check"><input type="checkbox" checked={form.verify_ssl} onChange={(e) => set("verify_ssl", e.target.checked)} />
         Verify TLS certificates</label>
       <label className="check"><input type="checkbox" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
@@ -234,6 +261,7 @@ export default function Integrations({ can, connections, refreshConnections }) {
                     {c.last_test_ok === true && <Badge value="connected" tone="ok" />}
                     {c.last_test_ok === false && <Badge value="failing" tone="bad" />}
                     {c.last_test_ok == null && <Badge value="untested" tone="warn" />}
+                    {c.sso_cookie_set && <Badge value="SSO cookie" tone="info" />}
                     <span style={{ flex: 1 }} />
                     {canManage && <>
                       <button className="btn sm" onClick={() => testOne(c)}>Test</button>

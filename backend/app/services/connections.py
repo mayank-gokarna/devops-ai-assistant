@@ -22,6 +22,7 @@ def to_config(conn: Connection) -> ConnectionConfig:
     return ConnectionConfig(
         name=conn.name, kind=conn.kind, base_url=conn.base_url, username=conn.username,
         secret=decrypt(conn.secret_encrypted), verify_ssl=conn.verify_ssl, options=conn.options or {},
+        sso_cookie=decrypt(conn.cookie_encrypted),
     )
 
 

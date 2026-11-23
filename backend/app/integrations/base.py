@@ -35,6 +35,27 @@ def tls_verify() -> ssl.SSLContext | str | bool:
         return True
 
 
+# Only SSO-proxy session cookies are forwarded. Anything else in a pasted Cookie header (for example
+# the app's own login cookie, such as Argo CD's ``argocd.token``) is dropped, so the configured
+# read-only API token - not the user's personal session - always decides what we can access.
+SSO_COOKIE_PREFIXES = ("AWSELBAuthSessionCookie",)
+
+
+def filter_sso_cookies(raw: str | None) -> str | None:
+    """Keep only allowed SSO cookies from a pasted ``Cookie`` header ("a=1; b=2"). None if none remain."""
+    if not raw:
+        return None
+    raw = raw.strip()
+    if raw.lower().startswith("cookie:"):
+        raw = raw[7:]
+    kept = []
+    for part in raw.split(";"):
+        name, sep, value = part.strip().partition("=")
+        if sep and value and name.startswith(SSO_COOKIE_PREFIXES):
+            kept.append(f"{name}={value}")
+    return "; ".join(kept) or None
+
+
 class IntegrationError(Exception):
     """Raised for any failure talking to an external system. Message is safe to show users."""
 
@@ -54,6 +75,7 @@ class ConnectionConfig:
     secret: str | None = None
     verify_ssl: bool = True
     options: dict[str, Any] = field(default_factory=dict)
+    sso_cookie: str | None = None  # browser SSO session cookie for apps behind an SSO proxy
 
 
 class BaseIntegration:
@@ -67,11 +89,15 @@ class BaseIntegration:
     def __init__(self, cfg: ConnectionConfig):
         self.cfg = cfg
         s = get_settings()
+        headers = self.auth_headers()
+        cookie = filter_sso_cookies(cfg.sso_cookie)
+        if cookie:
+            headers["Cookie"] = cookie
         self._client = httpx.AsyncClient(
             base_url=cfg.base_url.rstrip("/"),
             verify=tls_verify() if cfg.verify_ssl else False,
             timeout=s.http_timeout_seconds,
-            headers=self.auth_headers(),
+            headers=headers,
             auth=self.auth(),
             follow_redirects=True,
         )
@@ -137,11 +163,18 @@ class BaseIntegration:
                 # API call was redirected to a web login page: an SSO proxy (e.g. AWS ALB + Cognito,
                 # oauth2-proxy, Azure App Proxy) sits in front of the API and ignores the API token.
                 login_host = resp.url.host
+                if filter_sso_cookies(self.cfg.sso_cookie):
+                    raise IntegrationError(
+                        f"{self.display_name} '{self.cfg.name}': the SSO session cookie has expired or is invalid "
+                        f"(redirected to sign-in at {login_host}). Sign in to {self.display_name} in your browser "
+                        "again and paste a fresh cookie into this connection."
+                    ) from exc
                 raise IntegrationError(
                     f"{self.display_name} '{self.cfg.name}': API requests are redirected to a sign-in page at "
                     f"{login_host}. An SSO login proxy in front of {self.display_name} is blocking token-based API "
                     "access. Ask the platform team to let API calls with an 'Authorization: Bearer' header bypass "
-                    "the SSO login, or use an internal API URL that is not behind it."
+                    "the SSO login, use an internal API URL that is not behind it, or (temporary) paste your browser's "
+                    "SSO session cookie into the connection's 'Behind an SSO sign-in page?' section."
                 ) from exc
             raise IntegrationError(
                 f"{self.display_name} '{self.cfg.name}': expected JSON from {path} (got {resp.headers.get('content-type')})"
