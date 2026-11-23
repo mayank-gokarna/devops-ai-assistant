@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ssl
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, ClassVar
 
 import httpx
@@ -11,6 +13,26 @@ from ..config import get_settings
 from ..logging_config import get_logger
 
 log = get_logger(__name__)
+
+
+@lru_cache
+def tls_verify() -> ssl.SSLContext | str | bool:
+    """How to verify TLS for integrations when verification is on.
+
+    1. ``DEVOPS_CA_BUNDLE`` (a PEM file) if set - e.g. a corporate root CA in Docker/Linux.
+    2. Otherwise the operating system's trust store (Windows/macOS/Linux) via ``truststore``, so
+       internal company CAs and TLS-inspecting proxies that the OS already trusts just work.
+    3. Fallback: Python's bundled CA list (certifi).
+    """
+    bundle = get_settings().ca_bundle
+    if bundle:
+        return str(bundle)
+    try:
+        import truststore
+
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:  # noqa: BLE001 - truststore missing or unsupported platform
+        return True
 
 
 class IntegrationError(Exception):
@@ -47,7 +69,7 @@ class BaseIntegration:
         s = get_settings()
         self._client = httpx.AsyncClient(
             base_url=cfg.base_url.rstrip("/"),
-            verify=cfg.verify_ssl,
+            verify=tls_verify() if cfg.verify_ssl else False,
             timeout=s.http_timeout_seconds,
             headers=self.auth_headers(),
             auth=self.auth(),
@@ -85,7 +107,11 @@ class BaseIntegration:
         except httpx.TimeoutException as exc:
             raise IntegrationError(f"{self.display_name} '{self.cfg.name}': request timed out ({path})") from exc
         except httpx.RequestError as exc:
-            raise IntegrationError(f"{self.display_name} '{self.cfg.name}': connection error: {exc}") from exc
+            hint = ""
+            if "CERTIFICATE_VERIFY_FAILED" in str(exc):
+                hint = (" - the server's certificate is not trusted. Add your company root CA to the OS trust store "
+                        "or set DEVOPS_CA_BUNDLE to a PEM file (unticking 'Verify TLS certificates' works but is insecure).")
+            raise IntegrationError(f"{self.display_name} '{self.cfg.name}': connection error: {exc}{hint}") from exc
         log.debug("integration.http", kind=self.kind, conn=self.cfg.name, method=method, path=path,
                   status=resp.status_code)
         if resp.status_code in (401, 403):
@@ -107,6 +133,16 @@ class BaseIntegration:
         try:
             return resp.json()
         except ValueError as exc:
+            if resp.history and "html" in (resp.headers.get("content-type") or ""):
+                # API call was redirected to a web login page: an SSO proxy (e.g. AWS ALB + Cognito,
+                # oauth2-proxy, Azure App Proxy) sits in front of the API and ignores the API token.
+                login_host = resp.url.host
+                raise IntegrationError(
+                    f"{self.display_name} '{self.cfg.name}': API requests are redirected to a sign-in page at "
+                    f"{login_host}. An SSO login proxy in front of {self.display_name} is blocking token-based API "
+                    "access. Ask the platform team to let API calls with an 'Authorization: Bearer' header bypass "
+                    "the SSO login, or use an internal API URL that is not behind it."
+                ) from exc
             raise IntegrationError(
                 f"{self.display_name} '{self.cfg.name}': expected JSON from {path} (got {resp.headers.get('content-type')})"
             ) from exc

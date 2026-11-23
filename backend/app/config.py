@@ -48,6 +48,8 @@ class Settings(BaseSettings):
 
     # --- Integration HTTP behaviour -------------------------------------------------------------
     http_timeout_seconds: float = 30.0
+    # PEM file with extra trusted CAs (e.g. corporate root CA). Default: the OS trust store.
+    ca_bundle: Path | None = None
     tool_result_max_chars: int = 60_000
 
     @property
