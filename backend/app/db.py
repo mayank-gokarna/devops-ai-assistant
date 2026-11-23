@@ -40,6 +40,7 @@ class Connection(Base):
     base_url: Mapped[str] = mapped_column(String(512))
     username: Mapped[str | None] = mapped_column(String(128), nullable=True)
     secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)  # Fernet token
+    cookie_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)  # SSO session cookie (Fernet)
     verify_ssl: Mapped[bool] = mapped_column(Boolean, default=True)
     options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # e.g. default repos / projects
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -112,8 +113,20 @@ engine = create_engine(
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+# Columns added after the first release: (table, column, DDL type). create_all() does not alter
+# existing tables, so add them here for databases created by older versions.
+_ADDED_COLUMNS = [("connections", "cookie_encrypted", "TEXT")]
+
+
 def init_db() -> None:
+    from sqlalchemy import inspect, text
+
     Base.metadata.create_all(engine)
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, column, ddl in _ADDED_COLUMNS:
+            if column not in {c["name"] for c in insp.get_columns(table)}:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
 
 
 def get_db() -> Iterator[Session]:
