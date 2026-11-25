@@ -1,6 +1,6 @@
 # DevOps AI Assistant
 
-A standalone web app that connects to **Jenkins**, **GitHub / GitLab**, **Argo CD**, **AWS**, **Jira** and
+A standalone web app that connects to **Jenkins**, **GitHub**, **Argo CD**, **AWS**, **Jira** and
 **JFrog Artifactory**, and uses an LLM
 (Claude by default) to investigate CI/CD failures, deployment problems and configuration drift. It
 correlates build failures, code changes and deployment events, explains errors in plain English, and
@@ -24,7 +24,7 @@ switched off server-wide unless you enable it.
 | **AWS** (AI tools) | ECR images and tag checks, EKS clusters and node groups, CloudWatch alarms and log search, CloudTrail "what changed", CloudFormation failures, EC2 instances, load balancer target health. Read-only, with write calls and secret reads blocked |
 | **Jira** (AI tools) | JQL search, issue details (description, comments, links, recent changes) and projects. Jira Cloud and Server/Data Center |
 | **JFrog Artifactory** (AI tools) | Repositories, browse paths, artifact search, Docker image tags (does this tag exist?) and build info (which build/commit produced an artifact) |
-| **Integrations tab** | Add, edit, test and delete connections for Jenkins, GitHub/GitHub Enterprise, GitLab, Argo CD, AWS, Jira and JFrog. Set up the AI model: provider, model ID, effort, max tokens, API key and base URL |
+| **Integrations tab** | Add, edit, test and delete connections for Jenkins, GitHub/GitHub Enterprise, Argo CD, AWS, Jira and JFrog. Set up the AI model: provider, model ID, effort, max tokens, API key and base URL |
 | **Approvals** | Human-in-the-loop queue for state-changing actions |
 | **Security** | Encrypted credentials (Fernet), JWT auth, RBAC (viewer / operator / admin), audit log, structured JSON logs with secret redaction |
 
@@ -64,7 +64,7 @@ Then go to **Integrations**:
 1. **AI Model**: paste an Anthropic API key, keep `claude-opus-5-5` (or choose another model), then
    *Save & test*.
 2. **Jenkins**: enter the URL, username and API token, then *Test connection* and *Save*.
-3. **GitHub / GitLab**: enter the API URL and a token. Optionally set default repositories so they
+3. **GitHub**: enter the API URL and a token. Optionally set default repositories so they
    appear on the dashboard and the AI can use them without being told.
 4. **Argo CD**: enter the URL and an API token. Optionally limit to specific projects.
 
@@ -136,7 +136,6 @@ Notes:
 |---|---|---|
 | Jenkins | User → Configure → **API Token** | Overall/Read, Job/Read (plus Job/Build only if you enable write actions) |
 | GitHub | **Fine-grained PAT** (or a GitHub App) | Repository: Contents *read*, Metadata *read*, Pull requests *read* |
-| GitLab | Personal/Project/Group access token | `read_api`, `read_repository` |
 | Argo CD | Local account with `apiKey` capability, then `argocd account generate-token` | `role:readonly` (plus `applications, sync` only if you enable write actions) |
 | AWS | A dedicated IAM role or user (preferably a role the app assumes), or an AWS CLI profile such as `aws sso login` | AWS managed policy **`ReadOnlyAccess`** (or `ViewOnlyAccess` plus `logs:FilterLogEvents`, `logs:DescribeLogGroups` and `cloudtrail:LookupEvents`) |
 | Jira | Cloud: API token at id.atlassian.com → Security. Server/DC: Personal Access Token | Browse Projects on the projects to search |
@@ -267,12 +266,13 @@ All settings are environment variables with the prefix `DEVOPS_` (see `.env.exam
 │ api/        auth+RBAC · integrations · explore · chat  │
 │ ai/         agent loop · tools (read-only) · prompts   │
 │             providers/ anthropic · openai_compatible   │
-│ integrations/ jenkins · git (github, gitlab) · argocd  │
+│ integrations/ jenkins · git (github) · argocd ·        │
+│               aws · jira · jfrog                       │
 │             log_analysis · registry                    │
 │ services/   connections · actions (approval) · audit   │
 │ security/   crypto (Fernet) · auth (JWT, RBAC)         │
 └──────┬─────────────┬───────────────┬──────────────┬────┘
-   SQLite/SQL    Jenkins API     GitHub/GitLab    Argo CD API
+   SQLite/SQL    Jenkins API     GitHub API       Argo CD API
                                      API          + LLM API
 ```
 

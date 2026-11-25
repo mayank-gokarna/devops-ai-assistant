@@ -17,7 +17,7 @@ export default function Dashboard({ connections, investigate, go }) {
         <button className="btn" onClick={reload}>Refresh</button>
       </div>
       {connections.length === 0 && (
-        <div className="alert info">No integrations yet. <a href="#/integrations" onClick={() => go("integrations")}>Open Integrations</a> to add Jenkins, GitHub/GitLab and Argo CD credentials.</div>
+        <div className="alert info">No integrations yet. <a href="#/integrations" onClick={() => go("integrations")}>Open Integrations</a> to add Jenkins, GitHub, Argo CD, AWS, Jira and JFrog credentials.</div>
       )}
       <ErrorBox error={error} />
       {data?.errors?.map((e) => <div key={e.source} className="alert warn"><b>{e.source}:</b> {e.message}</div>)}

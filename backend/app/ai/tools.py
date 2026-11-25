@@ -49,7 +49,7 @@ class Tool:
 CONN = {"type": "string", "description": "Connection name. Omit to use the first configured connection of this type."}
 JOB = {"type": "string", "description": "Full Jenkins job name including folders, e.g. 'team/service/main'."}
 BUILD = {"type": "string", "description": "Build number, or 'lastBuild', 'lastFailedBuild', 'lastSuccessfulBuild'. Default lastBuild."}
-REPO = {"type": "string", "description": "Repository 'owner/repo' (GitHub) or 'group/project' (GitLab). Omit to use the connection's default."}
+REPO = {"type": "string", "description": "GitHub repository 'owner/repo'. Omit to use the connection's default."}
 APP = {"type": "string", "description": "Argo CD application name."}
 
 
@@ -232,7 +232,7 @@ async def _propose_action(ctx, a):
 
 
 TOOLS: list[Tool] = [
-    Tool("list_connections", "List configured integration connections (Jenkins, GitHub/GitLab, Argo CD) by type.",
+    Tool("list_connections", "List configured integration connections (Jenkins, GitHub, Argo CD, AWS, Jira, JFrog) by type.",
          {}, [], _list_connections),
     Tool("jenkins_list_jobs", "List Jenkins jobs (folders are flattened) with current status and last build.",
          {"connection": CONN, "folder": {"type": "string", "description": "Only list jobs under this folder."},

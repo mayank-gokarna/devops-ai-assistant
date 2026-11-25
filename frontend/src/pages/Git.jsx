@@ -61,7 +61,7 @@ export default function Git({ connections, investigate }) {
     <div className="page">
       <div className="page-head">
         <h1>Git</h1>
-        <ConnectionSelect connections={connections} kinds={["github", "gitlab"]} value={connection} onChange={setConnection} />
+        <ConnectionSelect connections={connections} kinds={["github"]} value={connection} onChange={setConnection} />
         {repos.data && (
           <select value={repo} onChange={(e) => setRepo(e.target.value)} style={{ width: "auto", maxWidth: 320 }} aria-label="Repository">
             {repos.data.map((r) => <option key={r.full_name} value={r.full_name}>{r.full_name}{r.pinned ? " ★" : ""}</option>)}

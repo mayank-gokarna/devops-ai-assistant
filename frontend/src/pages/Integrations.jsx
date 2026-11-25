@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ago, qs } from "../api.js";
 import { Badge, ErrorBox, Loading, Modal, useApi } from "../components/common.jsx";
 
-const ICONS = { jenkins: "J", github: "GH", gitlab: "GL", argocd: "A", aws: "AWS", jira: "JI", jfrog: "JF" };
+const ICONS = { jenkins: "J", github: "GH", argocd: "A", aws: "AWS", jira: "JI", jfrog: "JF" };
 const PROVIDER_LABELS = {
   anthropic: "Anthropic API (Claude) — API key",
   vscode_lm: "GitHub Copilot via VS Code — Copilot subscription",
@@ -71,7 +71,7 @@ function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
         <div className="help">Letters, numbers, dot, dash, underscore. Used to refer to it in chat (e.g. "jenkins-prod").</div>
       </label>
       {!meta.url_hidden && (
-        <label className="field"><span>{kind === "github" || kind === "gitlab" ? "API URL" : "Server URL"}</span>
+        <label className="field"><span>{kind === "github" ? "API URL" : "Server URL"}</span>
           <input type="url" placeholder={meta.url_placeholder} value={form.base_url} onChange={(e) => set("base_url", e.target.value)} />
         </label>
       )}

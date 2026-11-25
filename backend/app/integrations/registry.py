@@ -13,7 +13,7 @@ from typing import Any
 from .argocd import ArgoCDIntegration
 from .aws import AWSIntegration
 from .base import BaseIntegration
-from .git import GitHubIntegration, GitLabIntegration
+from .git import GitHubIntegration
 from .jenkins import JenkinsIntegration
 from .jfrog import JFrogIntegration
 from .jira import JiraIntegration
@@ -21,7 +21,6 @@ from .jira import JiraIntegration
 REGISTRY: dict[str, type[BaseIntegration]] = {
     "jenkins": JenkinsIntegration,
     "github": GitHubIntegration,
-    "gitlab": GitLabIntegration,
     "argocd": ArgoCDIntegration,
     "aws": AWSIntegration,
     "jira": JiraIntegration,
@@ -51,19 +50,6 @@ KIND_METADATA: dict[str, dict[str, Any]] = {
         "options": [
             {"key": "organization", "label": "Organization (optional)", "type": "text"},
             {"key": "repositories", "label": "Default repositories (owner/repo, comma separated)", "type": "list"},
-        ],
-    },
-    "gitlab": {
-        "label": "GitLab",
-        "category": "git",
-        "url_placeholder": "https://gitlab.com",
-        "default_url": "https://gitlab.com",
-        "username_label": None,
-        "secret_label": "Personal/Project access token",
-        "secret_help": "Token with read_api + read_repository scopes.",
-        "options": [
-            {"key": "organization", "label": "Group (optional)", "type": "text"},
-            {"key": "repositories", "label": "Default projects (group/project, comma separated)", "type": "list"},
         ],
     },
     "argocd": {
