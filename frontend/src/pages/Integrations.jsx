@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ago, qs } from "../api.js";
 import { Badge, ErrorBox, Loading, Modal, useApi } from "../components/common.jsx";
 
-const ICONS = { jenkins: "J", github: "GH", gitlab: "GL", argocd: "A" };
+const ICONS = { jenkins: "J", github: "GH", gitlab: "GL", argocd: "A", aws: "AWS", jira: "JI", jfrog: "JF" };
 const PROVIDER_LABELS = {
   anthropic: "Anthropic API (Claude) — API key",
   vscode_lm: "GitHub Copilot via VS Code — Copilot subscription",
@@ -70,9 +70,11 @@ function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
         <input type="text" value={form.name} onChange={(e) => set("name", e.target.value)} />
         <div className="help">Letters, numbers, dot, dash, underscore. Used to refer to it in chat (e.g. "jenkins-prod").</div>
       </label>
-      <label className="field"><span>{kind === "github" || kind === "gitlab" ? "API URL" : "Server URL"}</span>
-        <input type="url" placeholder={meta.url_placeholder} value={form.base_url} onChange={(e) => set("base_url", e.target.value)} />
-      </label>
+      {!meta.url_hidden && (
+        <label className="field"><span>{kind === "github" || kind === "gitlab" ? "API URL" : "Server URL"}</span>
+          <input type="url" placeholder={meta.url_placeholder} value={form.base_url} onChange={(e) => set("base_url", e.target.value)} />
+        </label>
+      )}
       {meta.username_label && (
         <label className="field"><span>{meta.username_label}</span>
           <input type="text" value={form.username} onChange={(e) => set("username", e.target.value)} autoComplete="off" />
@@ -269,7 +271,9 @@ export default function Integrations({ can, connections, refreshConnections }) {
                       <button className="btn sm danger" onClick={() => remove(c)}>Delete</button>
                     </>}
                   </div>
-                  <div className="url">{c.base_url}{c.username ? ` · ${c.username}` : ""}{c.secret_masked ? ` · token ${c.secret_masked}` : ""}</div>
+                  <div className="url">{c.kind === "aws"
+                    ? `AWS · region ${c.options?.region || "us-east-1"}${c.options?.profile ? ` · profile ${c.options.profile}` : ""}${c.options?.role_arn ? " · assumes role" : ""}`
+                    : c.base_url}{c.username ? ` · ${c.username}` : ""}{c.secret_masked ? ` · token ${c.secret_masked}` : ""}</div>
                   {c.last_test_message && <div className="sub" style={{ fontSize: 12 }}>{c.last_test_message} · {ago(c.last_tested_at)}</div>}
                   {c.options?.repositories?.length > 0 && <div className="sub" style={{ fontSize: 12 }}>Repos: {c.options.repositories.join(", ")}</div>}
                 </div>
