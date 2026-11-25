@@ -1,6 +1,7 @@
 # DevOps AI Assistant
 
-A standalone web app that connects to **Jenkins**, **GitHub / GitLab** and **Argo CD**, and uses an LLM
+A standalone web app that connects to **Jenkins**, **GitHub / GitLab**, **Argo CD**, **AWS**, **Jira** and
+**JFrog Artifactory**, and uses an LLM
 (Claude by default) to investigate CI/CD failures, deployment problems and configuration drift. It
 correlates build failures, code changes and deployment events, explains errors in plain English, and
 suggests fixes.
@@ -20,7 +21,10 @@ switched off server-wide unless you enable it.
 | **Jenkins** | Jobs (folders flattened), build history, pipeline stages, failed stage, build causes, revision and changesets, parameters (passwords masked), and a full console **log viewer** that highlights errors and warnings, filters, jumps to a line and downloads |
 | **Git** | Repo and branch selectors, commits, pull/merge requests, per-file diffs, and **risk tags** (pipeline, container, k8s, helm, dependencies, config, secret material) |
 | **Argo CD** | Apps with sync and health, failed sync resources, conditions, resources, deployment history, Kubernetes events, and **drift** (field-level diff of Git vs live) |
-| **Integrations tab** | Add, edit, test and delete connections for Jenkins, GitHub/GitHub Enterprise, GitLab and Argo CD. Set up the AI model: provider, model ID, effort, max tokens, API key and base URL |
+| **AWS** (AI tools) | ECR images and tag checks, EKS clusters and node groups, CloudWatch alarms and log search, CloudTrail "what changed", CloudFormation failures, EC2 instances, load balancer target health. Read-only, with write calls and secret reads blocked |
+| **Jira** (AI tools) | JQL search, issue details (description, comments, links, recent changes) and projects. Jira Cloud and Server/Data Center |
+| **JFrog Artifactory** (AI tools) | Repositories, browse paths, artifact search, Docker image tags (does this tag exist?) and build info (which build/commit produced an artifact) |
+| **Integrations tab** | Add, edit, test and delete connections for Jenkins, GitHub/GitHub Enterprise, GitLab, Argo CD, AWS, Jira and JFrog. Set up the AI model: provider, model ID, effort, max tokens, API key and base URL |
 | **Approvals** | Human-in-the-loop queue for state-changing actions |
 | **Security** | Encrypted credentials (Fernet), JWT auth, RBAC (viewer / operator / admin), audit log, structured JSON logs with secret redaction |
 
@@ -134,7 +138,27 @@ Notes:
 | GitHub | **Fine-grained PAT** (or a GitHub App) | Repository: Contents *read*, Metadata *read*, Pull requests *read* |
 | GitLab | Personal/Project/Group access token | `read_api`, `read_repository` |
 | Argo CD | Local account with `apiKey` capability, then `argocd account generate-token` | `role:readonly` (plus `applications, sync` only if you enable write actions) |
+| AWS | A dedicated IAM role or user (preferably a role the app assumes), or an AWS CLI profile such as `aws sso login` | AWS managed policy **`ReadOnlyAccess`** (or `ViewOnlyAccess` plus `logs:FilterLogEvents`, `logs:DescribeLogGroups` and `cloudtrail:LookupEvents`) |
+| Jira | Cloud: API token at id.atlassian.com → Security. Server/DC: Personal Access Token | Browse Projects on the projects to search |
+| JFrog | Access token (Platform → User Management → Access Tokens) | A user or group with **Read** on the repositories (and build info) |
 | Anthropic | API key from the Console | — |
+
+**AWS credentials.** Choose one of three options:
+- **Access keys** entered in the form. They are stored encrypted.
+- **An AWS CLI profile name.** It's read from `~/.aws/config` on the machine running the server, and
+  works with `aws sso login`.
+- **Neither.** The server then uses its default credentials, such as an EC2, ECS or EKS role.
+
+In each case you can add a **role to assume**, which is the recommended setup. Even with broader
+credentials, the app only calls a fixed set of Describe/List/Get/Lookup/Filter operations. A guard on
+every AWS client also rejects any other operation, plus reads that return secrets (`GetSecretValue`,
+`GetParameter`, `GetAuthorizationToken`, `GetPasswordData`, `Decrypt`, `GetObject`, …). With Docker and
+a profile, mount `~/.aws` into the container read-only.
+
+**Company certificates.** Integration HTTPS uses the operating system's certificate store, so company root
+CAs and TLS-inspecting proxies that Windows trusts work automatically. For AWS on Windows, a CA file is
+built from Python's certificates plus the Windows store (`data/os-ca-bundle.pem`). In Docker or on Linux,
+set `DEVOPS_CA_BUNDLE` to a PEM file with your company CA.
 
 Example Argo CD read-only account (`argocd-cm` / `argocd-rbac-cm`):
 
