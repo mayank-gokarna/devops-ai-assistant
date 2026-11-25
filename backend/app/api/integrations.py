@@ -41,8 +41,8 @@ def conn_out(c: Connection) -> dict[str, Any]:
 
 class ConnectionIn(BaseModel):
     name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
-    kind: Literal["jenkins", "github", "gitlab", "argocd"]
-    base_url: str = Field(min_length=8, max_length=512)
+    kind: Literal["jenkins", "github", "gitlab", "argocd", "aws", "jira", "jfrog"]
+    base_url: str = Field(default="", max_length=512)
     username: str | None = None
     secret: str | None = Field(default=None, description="Token. Omit/empty on update to keep the stored one.")
     verify_ssl: bool = True
@@ -65,8 +65,10 @@ class ConnectionIn(BaseModel):
 
     @field_validator("base_url")
     @classmethod
-    def _url(cls, v: str) -> str:
+    def _url(cls, v: str, info) -> str:
         v = v.strip().rstrip("/")
+        if info.data.get("kind") == "aws":
+            return "aws://"  # AWS has no URL; region etc. live in options
         if not v.startswith(("http://", "https://")):
             raise ValueError("URL must start with http:// or https://")
         return v
