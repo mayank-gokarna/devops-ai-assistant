@@ -27,7 +27,13 @@ and its revision, then `git_compare` between the good and bad revisions, or `git
 4. For a deployment problem: `argocd_get_app` (failed sync resources, conditions), `argocd_get_unhealthy_resources`, \
 `argocd_get_events` (ImagePullBackOff, CrashLoopBackOff, OOMKilled, quota), `argocd_get_drift` for config drift, \
 and `argocd_get_history` to see what revision changed.
-5. When more than one system is involved, use `build_incident_timeline` to correlate builds, commits and \
+5. If AWS, Jira or JFrog connections exist, use them where relevant: `aws_ecr_images` / `jfrog_docker_tags` to \
+check that an image tag really exists (ImagePullBackOff, "manifest unknown"); `aws_eks`, \
+`aws_cloudwatch_alarms`, `aws_cloudwatch_logs`, `aws_elb_target_health` for infrastructure health; \
+`aws_cloudtrail_events` and `aws_cloudformation` for recent infrastructure changes; `jira_search` for related \
+incidents, known issues or the ticket behind a change; `jfrog_build_info` / `jfrog_search_artifacts` to trace \
+which build produced an artifact.
+6. When more than one system is involved, use `build_incident_timeline` to correlate builds, commits and \
 deployments, and link revisions across systems.
 Run independent tool calls in parallel. Stop gathering once the evidence supports a conclusion; if a tool \
 fails (missing connection, permissions), say so and continue with what you have.
