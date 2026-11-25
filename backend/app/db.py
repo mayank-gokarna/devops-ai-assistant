@@ -31,12 +31,12 @@ class User(Base):
 
 
 class Connection(Base):
-    """A configured integration endpoint (Jenkins / GitHub / GitLab / ArgoCD)."""
+    """A configured integration endpoint (Jenkins / GitHub / Argo CD / AWS / Jira / JFrog)."""
 
     __tablename__ = "connections"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(64), unique=True, index=True)
-    kind: Mapped[str] = mapped_column(String(16), index=True)  # jenkins | github | gitlab | argocd
+    kind: Mapped[str] = mapped_column(String(16), index=True)  # jenkins | github | argocd | aws | jira | jfrog
     base_url: Mapped[str] = mapped_column(String(512))
     username: Mapped[str | None] = mapped_column(String(128), nullable=True)
     secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)  # Fernet token

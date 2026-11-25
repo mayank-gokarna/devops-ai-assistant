@@ -160,7 +160,7 @@ async def dashboard(_: User = VIEW, db: Session = Depends(get_db)):
 
     tasks = [(f"jenkins:{n}", jenkins(n)) for n in names.get("jenkins", [])]
     tasks += [(f"argocd:{n}", argo(n)) for n in names.get("argocd", [])]
-    tasks += [(f"git:{n}", git(n)) for n in names.get("github", []) + names.get("gitlab", [])]
+    tasks += [(f"git:{n}", git(n)) for n in names.get("github", [])]
     results = await asyncio.gather(*(t for _, t in tasks), return_exceptions=True)
     for (label, _), res in zip(tasks, results):
         if isinstance(res, Exception):

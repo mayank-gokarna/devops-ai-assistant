@@ -41,7 +41,7 @@ def conn_out(c: Connection) -> dict[str, Any]:
 
 class ConnectionIn(BaseModel):
     name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
-    kind: Literal["jenkins", "github", "gitlab", "argocd", "aws", "jira", "jfrog"]
+    kind: Literal["jenkins", "github", "argocd", "aws", "jira", "jfrog"]
     base_url: str = Field(default="", max_length=512)
     username: str | None = None
     secret: str | None = Field(default=None, description="Token. Omit/empty on update to keep the stored one.")

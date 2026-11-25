@@ -15,7 +15,7 @@ from ..security.crypto import decrypt
 
 T = TypeVar("T", bound=BaseIntegration)
 
-KIND_GROUPS = {"git": ("github", "gitlab")}
+KIND_GROUPS = {"git": ("github",)}
 
 
 def to_config(conn: Connection) -> ConnectionConfig:
@@ -27,7 +27,7 @@ def to_config(conn: Connection) -> ConnectionConfig:
 
 
 def find_connection(db: Session, kind: str, name: str | None = None) -> Connection:
-    """Find an enabled connection by name, or the first enabled one of ``kind`` ('git' matches github/gitlab)."""
+    """Find an enabled connection by name, or the first enabled one of ``kind`` ('git' matches github)."""
     kinds = KIND_GROUPS.get(kind, (kind,))
     q = select(Connection).where(Connection.kind.in_(kinds), Connection.enabled.is_(True))
     if name:
