@@ -56,6 +56,37 @@ def filter_sso_cookies(raw: str | None) -> str | None:
     return "; ".join(kept) or None
 
 
+_SERVER_AUTH_OID = "1.3.6.1.5.5.7.3.1"
+
+
+@lru_cache
+def ca_bundle_file() -> str | None:
+    """A PEM file path for libraries that only accept a CA *file* (boto3/botocore).
+
+    ``DEVOPS_CA_BUNDLE`` if set; otherwise, on Windows, Python's default CAs plus the certificates trusted
+    by the Windows certificate store (so company root CAs / TLS-inspecting proxies work), written once to
+    the data dir. Returns None to keep the library default elsewhere.
+    """
+    s = get_settings()
+    if s.ca_bundle:
+        return str(s.ca_bundle)
+    if not hasattr(ssl, "enum_certificates"):  # not Windows
+        return None
+    try:
+        import certifi
+
+        pems = [open(certifi.where(), encoding="utf-8").read()]
+        for store in ("ROOT", "CA"):
+            for der, enc, trust in ssl.enum_certificates(store):
+                if enc == "x509_asn" and (trust is True or _SERVER_AUTH_OID in trust):
+                    pems.append(ssl.DER_cert_to_PEM_cert(der))
+        path = s.data_dir / "os-ca-bundle.pem"
+        path.write_text("\n".join(pems), encoding="utf-8")
+        return str(path)
+    except Exception:  # noqa: BLE001 - fall back to library defaults
+        return None
+
+
 class IntegrationError(Exception):
     """Raised for any failure talking to an external system. Message is safe to show users."""
 
