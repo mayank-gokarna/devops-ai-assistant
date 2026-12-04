@@ -103,4 +103,6 @@ if static_dir and static_dir.exists():
         candidate = (static_dir / full_path).resolve()
         if full_path and candidate.is_file() and candidate.is_relative_to(static_dir.resolve()):
             return FileResponse(candidate)
-        return FileResponse(static_dir / "index.html")
+        # index.html must always be revalidated so a new UI build is picked up immediately
+        # (the hashed files under /assets can be cached forever).
+        return FileResponse(static_dir / "index.html", headers={"Cache-Control": "no-cache"})

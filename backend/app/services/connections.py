@@ -15,18 +15,19 @@ from ..security.crypto import decrypt
 
 T = TypeVar("T", bound=BaseIntegration)
 
-KIND_GROUPS = {"git": ("github", "gitlab")}
+KIND_GROUPS = {"git": ("github",)}
 
 
 def to_config(conn: Connection) -> ConnectionConfig:
     return ConnectionConfig(
         name=conn.name, kind=conn.kind, base_url=conn.base_url, username=conn.username,
         secret=decrypt(conn.secret_encrypted), verify_ssl=conn.verify_ssl, options=conn.options or {},
+        sso_cookie=decrypt(conn.cookie_encrypted),
     )
 
 
 def find_connection(db: Session, kind: str, name: str | None = None) -> Connection:
-    """Find an enabled connection by name, or the first enabled one of ``kind`` ('git' matches github/gitlab)."""
+    """Find an enabled connection by name, or the first enabled one of ``kind`` ('git' matches github)."""
     kinds = KIND_GROUPS.get(kind, (kind,))
     q = select(Connection).where(Connection.kind.in_(kinds), Connection.enabled.is_(True))
     if name:

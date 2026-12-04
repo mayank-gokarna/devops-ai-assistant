@@ -49,7 +49,7 @@ class Tool:
 CONN = {"type": "string", "description": "Connection name. Omit to use the first configured connection of this type."}
 JOB = {"type": "string", "description": "Full Jenkins job name including folders, e.g. 'team/service/main'."}
 BUILD = {"type": "string", "description": "Build number, or 'lastBuild', 'lastFailedBuild', 'lastSuccessfulBuild'. Default lastBuild."}
-REPO = {"type": "string", "description": "Repository 'owner/repo' (GitHub) or 'group/project' (GitLab). Omit to use the connection's default."}
+REPO = {"type": "string", "description": "GitHub repository 'owner/repo'. Omit to use the connection's default."}
 APP = {"type": "string", "description": "Argo CD application name."}
 
 
@@ -232,7 +232,7 @@ async def _propose_action(ctx, a):
 
 
 TOOLS: list[Tool] = [
-    Tool("list_connections", "List configured integration connections (Jenkins, GitHub/GitLab, Argo CD) by type.",
+    Tool("list_connections", "List configured integration connections (Jenkins, GitHub, Argo CD, AWS, Jira, JFrog) by type.",
          {}, [], _list_connections),
     Tool("jenkins_list_jobs", "List Jenkins jobs (folders are flattened) with current status and last build.",
          {"connection": CONN, "folder": {"type": "string", "description": "Only list jobs under this folder."},
@@ -300,6 +300,159 @@ TOOLS: list[Tool] = [
           "params": {"type": "object", "description": "jenkins.trigger_build: {job, parameters?}; argocd.sync: {app, revision?, prune?}"},
           "rationale": {"type": "string"}}, ["action_type", "params", "rationale"], _propose_action),
 ]
+# --- AWS / Jira / JFrog (read-only) ------------------------------------------------------------
+REGION = {"type": "string", "description": "AWS region override, e.g. eu-west-1. Omit for the connection's region."}
+
+
+async def _aws(ctx, a, method, *args, **kw):
+    async with open_client(ctx.db, "aws", a.get("connection")) as c:
+        if a.get("region"):
+            c.region = a["region"]
+        return await getattr(c, method)(*args, **kw)
+
+
+async def _aws_whoami(ctx, a):
+    return await _aws(ctx, a, "whoami")
+
+
+async def _aws_ecr(ctx, a):
+    if not a.get("repository"):
+        return await _aws(ctx, a, "ecr_repositories")
+    return await _aws(ctx, a, "ecr_images", a["repository"], a.get("tag"))
+
+
+async def _aws_eks(ctx, a):
+    if a.get("cluster"):
+        return {"cluster": a["cluster"], "nodegroups": await _aws(ctx, a, "eks_nodegroups", a["cluster"])}
+    return await _aws(ctx, a, "eks_clusters")
+
+
+async def _aws_alarms(ctx, a):
+    return await _aws(ctx, a, "alarms", a.get("state", "ALARM"), a.get("prefix"))
+
+
+async def _aws_logs(ctx, a):
+    if not a.get("log_group"):
+        return await _aws(ctx, a, "log_groups", a.get("prefix"))
+    return await _aws(ctx, a, "search_logs", a["log_group"], a.get("pattern"), int(a.get("minutes", 60)),
+                      int(a.get("limit", 100)))
+
+
+async def _aws_cloudtrail(ctx, a):
+    return await _aws(ctx, a, "cloudtrail_events", int(a.get("hours", 24)), a.get("resource_name"), a.get("username"),
+                      a.get("event_name"), bool(a.get("include_reads", False)))
+
+
+async def _aws_cfn(ctx, a):
+    return await _aws(ctx, a, "cloudformation", a.get("stack"))
+
+
+async def _aws_ec2(ctx, a):
+    return await _aws(ctx, a, "ec2_instances", a.get("name"), a.get("state"))
+
+
+async def _aws_tg(ctx, a):
+    return await _aws(ctx, a, "target_health", a["load_balancer"])
+
+
+async def _jira_search(ctx, a):
+    async with open_client(ctx.db, "jira", a.get("connection")) as j:
+        return await j.search(a["jql"], int(a.get("limit", 20)))
+
+
+async def _jira_issue(ctx, a):
+    async with open_client(ctx.db, "jira", a.get("connection")) as j:
+        return await j.get_issue(a["key"])
+
+
+async def _jira_projects(ctx, a):
+    async with open_client(ctx.db, "jira", a.get("connection")) as j:
+        return await j.projects()
+
+
+async def _jfrog_repos(ctx, a):
+    async with open_client(ctx.db, "jfrog", a.get("connection")) as f:
+        return await f.repositories(a.get("type"), a.get("package_type"))
+
+
+async def _jfrog_browse(ctx, a):
+    async with open_client(ctx.db, "jfrog", a.get("connection")) as f:
+        return await f.browse(a["repo"], a.get("path", ""))
+
+
+async def _jfrog_search(ctx, a):
+    async with open_client(ctx.db, "jfrog", a.get("connection")) as f:
+        return await f.search_artifacts(a["name"], a.get("repos"))
+
+
+async def _jfrog_docker(ctx, a):
+    async with open_client(ctx.db, "jfrog", a.get("connection")) as f:
+        return await f.docker_tags(a["repo"], a["image"])
+
+
+async def _jfrog_builds(ctx, a):
+    async with open_client(ctx.db, "jfrog", a.get("connection")) as f:
+        return await f.builds(a.get("name"), a.get("number"))
+
+
+TOOLS += [
+    Tool("aws_whoami", "Which AWS account, identity and region the AWS connection uses.",
+         {"connection": CONN, "region": REGION}, [], _aws_whoami),
+    Tool("aws_ecr_images", "ECR: without 'repository' lists repositories; with it lists recent images (tags, digest, "
+         "push time, scan findings); with 'tag' checks whether that exact tag exists (ImagePullBackOff checks).",
+         {"connection": CONN, "region": REGION, "repository": {"type": "string"}, "tag": {"type": "string"}},
+         [], _aws_ecr),
+    Tool("aws_eks", "EKS: without 'cluster' lists clusters (status, version, health issues); with 'cluster' lists "
+         "its node groups (status, scaling, health issues).",
+         {"connection": CONN, "region": REGION, "cluster": {"type": "string"}}, [], _aws_eks),
+    Tool("aws_cloudwatch_alarms", "CloudWatch alarms by state (default ALARM) with reason and since when.",
+         {"connection": CONN, "region": REGION,
+          "state": {"type": "string", "enum": ["ALARM", "INSUFFICIENT_DATA", "OK", "ANY"]},
+          "prefix": {"type": "string", "description": "Alarm name prefix"}}, [], _aws_alarms),
+    Tool("aws_cloudwatch_logs", "CloudWatch Logs: without 'log_group' lists log groups (use 'prefix'); with it searches "
+         "recent events using a CloudWatch filter pattern (e.g. 'ERROR' or '?Exception ?Timeout').",
+         {"connection": CONN, "region": REGION, "log_group": {"type": "string"}, "prefix": {"type": "string"},
+          "pattern": {"type": "string"}, "minutes": {"type": "integer", "description": "Look-back, default 60"},
+          "limit": {"type": "integer"}}, [], _aws_logs),
+    Tool("aws_cloudtrail_events", "CloudTrail: recent AWS API activity - by default only changes (non-read events). "
+         "Filter by ONE of resource_name, username or event_name. Use to answer 'what changed in AWS?'.",
+         {"connection": CONN, "region": REGION, "hours": {"type": "integer"}, "resource_name": {"type": "string"},
+          "username": {"type": "string"}, "event_name": {"type": "string"}, "include_reads": {"type": "boolean"}},
+         [], _aws_cloudtrail),
+    Tool("aws_cloudformation", "CloudFormation: without 'stack' lists failed/rolled-back/in-progress stacks; with "
+         "'stack' returns recent events and the failed ones with reasons.",
+         {"connection": CONN, "region": REGION, "stack": {"type": "string"}}, [], _aws_cfn),
+    Tool("aws_ec2_instances", "EC2 instances (optionally by Name tag substring and state) with state reason.",
+         {"connection": CONN, "region": REGION, "name": {"type": "string"},
+          "state": {"type": "string",
+                    "enum": ["pending", "running", "stopping", "stopped", "shutting-down", "terminated"]}},
+         [], _aws_ec2),
+    Tool("aws_elb_target_health", "Health of every target behind an ALB/NLB (by load balancer name), with reasons.",
+         {"connection": CONN, "region": REGION, "load_balancer": {"type": "string"}}, ["load_balancer"], _aws_tg),
+    Tool("jira_search", "Search Jira issues with JQL, e.g. project = OPS AND statusCategory != Done ORDER BY updated "
+         "DESC, or text ~ \"payment-service\" AND created >= -7d.",
+         {"connection": CONN, "jql": {"type": "string"}, "limit": {"type": "integer"}}, ["jql"], _jira_search),
+    Tool("jira_get_issue", "A Jira issue with description, last comments, links and recent field changes.",
+         {"connection": CONN, "key": {"type": "string", "description": "Issue key, e.g. OPS-123"}}, ["key"],
+         _jira_issue),
+    Tool("jira_list_projects", "Jira projects visible to the connection.", {"connection": CONN}, [], _jira_projects),
+    Tool("jfrog_list_repos", "Artifactory repositories (filter by type local/remote/virtual and package type).",
+         {"connection": CONN, "type": {"type": "string", "enum": ["local", "remote", "virtual", "federated"]},
+          "package_type": {"type": "string", "description": "e.g. docker, maven, npm, pypi, helm"}}, [], _jfrog_repos),
+    Tool("jfrog_browse", "List a folder or show a file's details (size, created/modified, sha256) in a repository.",
+         {"connection": CONN, "repo": {"type": "string"}, "path": {"type": "string"}}, ["repo"], _jfrog_browse),
+    Tool("jfrog_search_artifacts", "Find artifacts by file name (wildcards allowed, e.g. app-1.4.*.jar).",
+         {"connection": CONN, "name": {"type": "string"},
+          "repos": {"type": "string", "description": "Comma-separated repo keys"}}, ["name"], _jfrog_search),
+    Tool("jfrog_docker_tags", "Tags of a Docker image in an Artifactory Docker repository; found=false if the image "
+         "does not exist (use for ImagePullBackOff / 'manifest unknown').",
+         {"connection": CONN, "repo": {"type": "string"},
+          "image": {"type": "string", "description": "e.g. team/payment-service"}}, ["repo", "image"], _jfrog_docker),
+    Tool("jfrog_build_info", "Artifactory build info: no args = recent builds; 'name' = its runs; 'name'+'number' = "
+         "details (VCS revision, CI URL, published artifacts).",
+         {"connection": CONN, "name": {"type": "string"}, "number": {"type": "string"}}, [], _jfrog_builds),
+]
+
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 
 _JSON_TYPES = {"string": str, "integer": int, "boolean": bool, "object": dict, "array": list}
