@@ -2,7 +2,17 @@ import { useEffect, useState } from "react";
 import { api, ago, qs } from "../api.js";
 import { Badge, ErrorBox, Loading, Modal, useApi } from "../components/common.jsx";
 
-const ICONS = { jenkins: "J", github: "GH", gitlab: "GL", argocd: "A" };
+const ICONS = { jenkins: "J", github: "GH", argocd: "A", aws: "AWS", jira: "JI", jfrog: "JF" };
+const PROVIDER_LABELS = {
+  anthropic: "Anthropic API (Claude) — API key",
+  vscode_lm: "GitHub Copilot via VS Code — Copilot subscription",
+  openai_compatible: "OpenAI-compatible endpoint (Ollama, vLLM…)",
+};
+const BASE_URL_LABELS = {
+  anthropic: "Base URL (optional gateway/proxy)",
+  vscode_lm: "Bridge URL (optional — auto-detected from the extension)",
+  openai_compatible: "Base URL (e.g. http://localhost:11434/v1)",
+};
 
 function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
   const [form, setForm] = useState(() => ({
@@ -14,6 +24,8 @@ function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
     verify_ssl: existing?.verify_ssl ?? true,
     enabled: existing?.enabled ?? true,
     options: existing?.options || {},
+    sso_cookie: "",
+    clear_sso_cookie: false,
   }));
   const [test, setTest] = useState(null);
   const [error, setError] = useState(null);
@@ -30,7 +42,8 @@ function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
         if (arr.length) options[o.key] = arr;
       } else if (v) options[o.key] = String(v).trim();
     }
-    return { ...form, options, username: form.username || null, secret: form.secret || null };
+    return { ...form, options, username: form.username || null, secret: form.secret || null,
+             sso_cookie: form.sso_cookie.trim() || null };
   };
 
   const runTest = async () => {
@@ -57,9 +70,11 @@ function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
         <input type="text" value={form.name} onChange={(e) => set("name", e.target.value)} />
         <div className="help">Letters, numbers, dot, dash, underscore. Used to refer to it in chat (e.g. "jenkins-prod").</div>
       </label>
-      <label className="field"><span>{kind === "github" || kind === "gitlab" ? "API URL" : "Server URL"}</span>
-        <input type="url" placeholder={meta.url_placeholder} value={form.base_url} onChange={(e) => set("base_url", e.target.value)} />
-      </label>
+      {!meta.url_hidden && (
+        <label className="field"><span>{kind === "github" ? "API URL" : "Server URL"}</span>
+          <input type="url" placeholder={meta.url_placeholder} value={form.base_url} onChange={(e) => set("base_url", e.target.value)} />
+        </label>
+      )}
       {meta.username_label && (
         <label className="field"><span>{meta.username_label}</span>
           <input type="text" value={form.username} onChange={(e) => set("username", e.target.value)} autoComplete="off" />
@@ -77,6 +92,30 @@ function ConnectionForm({ kind, meta, existing, onClose, onSaved }) {
             onChange={(e) => setOpt(o.key, e.target.value)} />
         </label>
       ))}
+      <details className="card" style={{ padding: "8px 12px", marginBottom: 12, background: "var(--panel-2)" }}
+        open={!!existing?.sso_cookie_set}>
+        <summary style={{ cursor: "pointer", fontWeight: 500 }}>
+          Behind an SSO sign-in page? (e.g. AWS Cognito) {existing?.sso_cookie_set && <Badge value="session cookie stored" tone="info" />}
+        </summary>
+        <div className="help" style={{ margin: "8px 0" }}>
+          Temporary workaround when a login proxy blocks API tokens. Sign in to the site in your browser, open
+          DevTools (F12) → <b>Network</b>, reload, click any request to this host, and copy the whole
+          <b> Cookie</b> request header. Only <code>AWSELBAuthSessionCookie-*</code> values are kept; everything else
+          (including the app's own login cookie) is discarded, so the API token above still controls access.
+          The cookie expires with your SSO session; paste a fresh one when the test says it has expired.
+        </div>
+        <label className="field" style={{ marginBottom: 6 }}><span>Session cookie</span>
+          <textarea rows={3} autoComplete="off" spellCheck={false} className="mono"
+            placeholder={existing?.sso_cookie_set ? "Stored (encrypted) — leave blank to keep, or paste a fresh one" : "AWSELBAuthSessionCookie-0=...; AWSELBAuthSessionCookie-1=..."}
+            value={form.sso_cookie} onChange={(e) => set("sso_cookie", e.target.value)} />
+        </label>
+        {existing?.sso_cookie_set && (
+          <label className="check" style={{ marginBottom: 4 }}>
+            <input type="checkbox" checked={form.clear_sso_cookie} onChange={(e) => set("clear_sso_cookie", e.target.checked)} />
+            Remove the stored session cookie
+          </label>
+        )}
+      </details>
       <label className="check"><input type="checkbox" checked={form.verify_ssl} onChange={(e) => set("verify_ssl", e.target.checked)} />
         Verify TLS certificates</label>
       <label className="check"><input type="checkbox" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
@@ -122,8 +161,12 @@ function LLMSettings({ canManage }) {
     <div>
       <div className="grid grid-2" style={{ gap: 12 }}>
         <label className="field"><span>Provider</span>
-          <select value={form.provider} disabled={!canManage} onChange={(e) => set("provider", e.target.value)}>
-            {data.providers.map((p) => <option key={p} value={p}>{p === "anthropic" ? "Anthropic (Claude)" : "OpenAI-compatible endpoint (Ollama, vLLM…)"}</option>)}
+          <select value={form.provider} disabled={!canManage} onChange={(e) => {
+            const p = e.target.value;
+            // Model IDs differ per provider - switch to that provider's first suggestion.
+            setForm((f) => ({ ...f, provider: p, model: (data.suggested_models[p] || [])[0] || f.model }));
+          }}>
+            {data.providers.map((p) => <option key={p} value={p}>{PROVIDER_LABELS[p] || p}</option>)}
           </select>
         </label>
         <label className="field"><span>Model ID</span>
@@ -140,15 +183,26 @@ function LLMSettings({ canManage }) {
         <label className="field"><span>Max output tokens</span>
           <input type="number" min={1024} max={128000} value={form.max_tokens} disabled={!canManage} onChange={(e) => set("max_tokens", e.target.value)} />
         </label>
-        <label className="field"><span>{form.provider === "anthropic" ? "Base URL (optional gateway/proxy)" : "Base URL (e.g. http://localhost:11434/v1)"}</span>
+        <label className="field"><span>{BASE_URL_LABELS[form.provider] || "Base URL"}</span>
           <input type="url" value={form.base_url} disabled={!canManage} onChange={(e) => set("base_url", e.target.value)} />
         </label>
-        <label className="field"><span>API key</span>
-          <input type="password" autoComplete="new-password" disabled={!canManage}
-            placeholder={data.api_key_set ? `Stored (${data.api_key_masked}, from ${data.api_key_source}) — leave blank to keep` : "Not set"}
-            value={form.api_key} onChange={(e) => set("api_key", e.target.value)} />
-        </label>
+        {form.provider !== "vscode_lm" && (
+          <label className="field"><span>API key</span>
+            <input type="password" autoComplete="new-password" disabled={!canManage}
+              placeholder={data.api_key_set ? `Stored (${data.api_key_masked}, from ${data.api_key_source}) — leave blank to keep` : "Not set"}
+              value={form.api_key} onChange={(e) => set("api_key", e.target.value)} />
+          </label>
+        )}
       </div>
+      {form.provider === "vscode_lm" && (
+        <div className="alert info">
+          Uses the models of your <b>GitHub Copilot</b> subscription through VS Code — no API key needed.
+          Requires the <b>DevOps AI Assistant (Copilot bridge)</b> extension running in VS Code on this machine.
+          Model ID <code>auto</code> picks a Claude Sonnet model when Copilot offers one; run
+          “DevOps AI: List Copilot Models” in VS Code to see the exact names. Usage counts against your Copilot plan's
+          request limits.
+        </div>
+      )}
       {form.provider === "anthropic" && (
         <label className="check"><input type="checkbox" checked={form.fallbacks} disabled={!canManage} onChange={(e) => set("fallbacks", e.target.checked)} />
           Retry on a fallback model if the primary model declines a request (supported models only)</label>
@@ -209,6 +263,7 @@ export default function Integrations({ can, connections, refreshConnections }) {
                     {c.last_test_ok === true && <Badge value="connected" tone="ok" />}
                     {c.last_test_ok === false && <Badge value="failing" tone="bad" />}
                     {c.last_test_ok == null && <Badge value="untested" tone="warn" />}
+                    {c.sso_cookie_set && <Badge value="SSO cookie" tone="info" />}
                     <span style={{ flex: 1 }} />
                     {canManage && <>
                       <button className="btn sm" onClick={() => testOne(c)}>Test</button>
@@ -216,7 +271,9 @@ export default function Integrations({ can, connections, refreshConnections }) {
                       <button className="btn sm danger" onClick={() => remove(c)}>Delete</button>
                     </>}
                   </div>
-                  <div className="url">{c.base_url}{c.username ? ` · ${c.username}` : ""}{c.secret_masked ? ` · token ${c.secret_masked}` : ""}</div>
+                  <div className="url">{c.kind === "aws"
+                    ? `AWS · region ${c.options?.region || "us-east-1"}${c.options?.profile ? ` · profile ${c.options.profile}` : ""}${c.options?.role_arn ? " · assumes role" : ""}`
+                    : c.base_url}{c.username ? ` · ${c.username}` : ""}{c.secret_masked ? ` · token ${c.secret_masked}` : ""}</div>
                   {c.last_test_message && <div className="sub" style={{ fontSize: 12 }}>{c.last_test_message} · {ago(c.last_tested_at)}</div>}
                   {c.options?.repositories?.length > 0 && <div className="sub" style={{ fontSize: 12 }}>Repos: {c.options.repositories.join(", ")}</div>}
                 </div>

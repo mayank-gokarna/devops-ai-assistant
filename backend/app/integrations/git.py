@@ -1,4 +1,4 @@
-"""Git hosting integrations (GitHub / GitHub Enterprise, GitLab). Read-only."""
+"""Git hosting integration (GitHub / GitHub Enterprise). Read-only."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def _cap_patch(patch: str | None, limit: int) -> tuple[str | None, bool]:
 
 
 class GitProviderBase(BaseIntegration):
-    """Common interface implemented by GitHub and GitLab."""
+    """Common interface for Git hosting providers (implemented by GitHub; add others such as Bitbucket here)."""
 
     def default_repos(self) -> list[str]:
         return list(self.cfg.options.get("repositories") or [])
@@ -170,96 +170,6 @@ class GitHubIntegration(GitProviderBase):
                                    params={"ref": ref} if ref else None,
                                    headers={"Accept": "application/vnd.github.raw+json"})
         return resp.text
-
-
-class GitLabIntegration(GitProviderBase):
-    kind = "gitlab"
-    display_name = "GitLab"
-
-    def auth_headers(self) -> dict[str, str]:
-        return {"PRIVATE-TOKEN": self.cfg.secret} if self.cfg.secret else {}
-
-    @staticmethod
-    def _pid(repo: str) -> str:
-        return quote(repo, safe="")  # 'group/project' or numeric id
-
-    async def test_connection(self) -> str:
-        me = await self.get_json("/api/v4/user")
-        return f"Connected to GitLab as {me.get('username')}"
-
-    async def list_repos(self, limit: int = 50):
-        group = self.cfg.options.get("organization")
-        path = f"/api/v4/groups/{quote(group, safe='')}/projects" if group else "/api/v4/projects"
-        data = await self.get_json(path, membership=None if group else "true", order_by="last_activity_at",
-                                   per_page=min(limit, 100), include_subgroups="true" if group else None)
-        repos = [{"full_name": p["path_with_namespace"], "default_branch": p.get("default_branch"),
-                  "private": p.get("visibility") != "public", "pushed_at": p.get("last_activity_at"),
-                  "url": p.get("web_url")} for p in data]
-        known = {r["full_name"] for r in repos}
-        return [{"full_name": n, "default_branch": None, "pinned": True} for n in self.default_repos() if n not in known] + repos
-
-    async def list_branches(self, repo):
-        data = await self.get_json(f"/api/v4/projects/{self._pid(repo)}/repository/branches", per_page=100)
-        return [b["name"] for b in data]
-
-    async def list_commits(self, repo, branch=None, since=None, path=None, limit=20):
-        data = await self.get_json(f"/api/v4/projects/{self._pid(repo)}/repository/commits", ref_name=branch,
-                                   since=since, path=path, per_page=min(limit, 100))
-        return [{"sha": c["id"], "short_sha": c["short_id"], "message": c["message"][:500],
-                 "author": c.get("author_name"), "date": c.get("committed_date"), "url": c.get("web_url")} for c in data]
-
-    @staticmethod
-    def _files(diffs: list[dict[str, Any]], patch_limit: int) -> list[dict[str, Any]]:
-        out = []
-        for d in diffs or []:
-            patch, truncated = _cap_patch(d.get("diff"), patch_limit)
-            status = "added" if d.get("new_file") else "removed" if d.get("deleted_file") else \
-                "renamed" if d.get("renamed_file") else "modified"
-            adds = sum(1 for ln in (d.get("diff") or "").splitlines() if ln.startswith("+") and not ln.startswith("+++"))
-            dels = sum(1 for ln in (d.get("diff") or "").splitlines() if ln.startswith("-") and not ln.startswith("---"))
-            out.append({"path": d.get("new_path"), "status": status, "additions": adds, "deletions": dels,
-                        "patch": patch, "patch_truncated": truncated, "previous_path": d.get("old_path")})
-        return out
-
-    async def get_commit(self, repo, sha, patch_limit=4000):
-        pid = self._pid(repo)
-        c = await self.get_json(f"/api/v4/projects/{pid}/repository/commits/{sha}")
-        diffs = await self.get_json(f"/api/v4/projects/{pid}/repository/commits/{sha}/diff", per_page=100)
-        files = self._files(diffs, patch_limit)
-        return {"sha": c["id"], "message": c["message"], "author": c.get("author_name"),
-                "date": c.get("committed_date"), "url": c.get("web_url"), "parents": c.get("parent_ids", []),
-                "files": files, "summary": summarise_files(files)}
-
-    async def list_pull_requests(self, repo, state="all", limit=20):
-        st = {"open": "opened", "closed": "closed", "merged": "merged"}.get(state, "all")
-        data = await self.get_json(f"/api/v4/projects/{self._pid(repo)}/merge_requests", state=st,
-                                   order_by="updated_at", per_page=min(limit, 100))
-        return [{"number": m["iid"], "title": m["title"], "state": m["state"], "author": m["author"]["username"],
-                 "source_branch": m["source_branch"], "target_branch": m["target_branch"],
-                 "updated_at": m.get("updated_at"), "merged_at": m.get("merged_at"), "url": m.get("web_url"),
-                 "merge_commit_sha": m.get("merge_commit_sha")} for m in data]
-
-    async def get_pull_request(self, repo, number, patch_limit=4000):
-        pid = self._pid(repo)
-        m = await self.get_json(f"/api/v4/projects/{pid}/merge_requests/{int(number)}")
-        diffs = await self.get_json(f"/api/v4/projects/{pid}/merge_requests/{int(number)}/diffs", per_page=100)
-        files = self._files(diffs, patch_limit)
-        return {"number": m["iid"], "title": m["title"], "body": (m.get("description") or "")[:3000],
-                "state": m["state"], "author": m["author"]["username"], "source_branch": m["source_branch"],
-                "target_branch": m["target_branch"], "merged_at": m.get("merged_at"),
-                "merge_commit_sha": m.get("merge_commit_sha"), "url": m.get("web_url"),
-                "files": files, "summary": summarise_files(files)}
-
-    async def compare(self, repo, base, head, patch_limit=3000):
-        c = await self.get_json(f"/api/v4/projects/{self._pid(repo)}/repository/compare", **{"from": base, "to": head})
-        files = self._files(c.get("diffs"), patch_limit)
-        return {"commits": [{"sha": x["short_id"], "message": x["message"][:200], "author": x.get("author_name")}
-                            for x in c.get("commits", [])],
-                "files": files, "summary": summarise_files(files)}
-
-    async def get_file(self, repo, path, ref=None):
-        return await self.get_text(f"/api/v4/projects/{self._pid(repo)}/repository/files/{quote(path, safe='')}/raw",
-                                   ref=ref or "HEAD")
 
 
 def ensure_repo(repo: str | None, integ: GitProviderBase) -> str:

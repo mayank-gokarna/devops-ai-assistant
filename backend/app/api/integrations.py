@@ -13,7 +13,7 @@ from ..ai.providers import PROVIDERS, get_provider
 from ..ai.providers.anthropic_provider import friendly_error
 from ..config import get_settings
 from ..db import Connection, User, get_db, utcnow
-from ..integrations.base import ConnectionConfig, IntegrationError
+from ..integrations.base import ConnectionConfig, IntegrationError, filter_sso_cookies
 from ..integrations.registry import KIND_METADATA, REGISTRY
 from ..security.auth import Perm, permissions_for, require
 from ..security.crypto import decrypt, encrypt, mask
@@ -32,6 +32,7 @@ def conn_out(c: Connection) -> dict[str, Any]:
     return {
         "id": c.id, "name": c.name, "kind": c.kind, "base_url": c.base_url, "username": c.username,
         "secret_masked": mask(secret), "secret_set": bool(c.secret_encrypted), "verify_ssl": c.verify_ssl,
+        "sso_cookie_set": bool(c.cookie_encrypted),
         "options": c.options or {}, "enabled": c.enabled, "last_test_ok": c.last_test_ok,
         "last_test_message": c.last_test_message,
         "last_tested_at": c.last_tested_at.isoformat() if c.last_tested_at else None,
@@ -40,18 +41,34 @@ def conn_out(c: Connection) -> dict[str, Any]:
 
 class ConnectionIn(BaseModel):
     name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
-    kind: Literal["jenkins", "github", "gitlab", "argocd"]
-    base_url: str = Field(min_length=8, max_length=512)
+    kind: Literal["jenkins", "github", "argocd", "aws", "jira", "jfrog"]
+    base_url: str = Field(default="", max_length=512)
     username: str | None = None
     secret: str | None = Field(default=None, description="Token. Omit/empty on update to keep the stored one.")
     verify_ssl: bool = True
     options: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
+    sso_cookie: str | None = Field(default=None, max_length=32000,
+                                   description="Browser Cookie header for an SSO proxy. Omit to keep the stored one.")
+    clear_sso_cookie: bool = False
+
+    @field_validator("sso_cookie")
+    @classmethod
+    def _cookie(cls, v: str | None) -> str | None:
+        if not v or not v.strip():
+            return None
+        kept = filter_sso_cookies(v)
+        if not kept:
+            raise ValueError("No AWSELBAuthSessionCookie-* cookie found. Copy the whole 'Cookie' request header "
+                             "from your browser's developer tools (Network tab) after signing in.")
+        return kept
 
     @field_validator("base_url")
     @classmethod
-    def _url(cls, v: str) -> str:
+    def _url(cls, v: str, info) -> str:
         v = v.strip().rstrip("/")
+        if info.data.get("kind") == "aws":
+            return "aws://"  # AWS has no URL; region etc. live in options
         if not v.startswith(("http://", "https://")):
             raise ValueError("URL must start with http:// or https://")
         return v
@@ -80,10 +97,11 @@ def create_connection(body: ConnectionIn, admin: User = Depends(require(Perm.MAN
         raise HTTPException(409, f"A connection named '{body.name}' already exists")
     c = Connection(name=body.name, kind=body.kind, base_url=body.base_url, username=body.username or None,
                    secret_encrypted=encrypt(body.secret), verify_ssl=body.verify_ssl, options=body.options,
-                   enabled=body.enabled)
+                   enabled=body.enabled, cookie_encrypted=encrypt(body.sso_cookie))
     db.add(c)
     db.commit()
-    audit.record(db, admin.username, "connection.created", c.name, kind=c.kind, url=c.base_url)
+    audit.record(db, admin.username, "connection.created", c.name, kind=c.kind, url=c.base_url,
+                 sso_cookie=bool(body.sso_cookie))
     return conn_out(c)
 
 
@@ -97,9 +115,14 @@ def update_connection(conn_id: int, body: ConnectionIn, admin: User = Depends(re
     c.username, c.verify_ssl, c.options, c.enabled = body.username or None, body.verify_ssl, body.options, body.enabled
     if body.secret:
         c.secret_encrypted = encrypt(body.secret)
+    if body.clear_sso_cookie:
+        c.cookie_encrypted = None
+    elif body.sso_cookie:
+        c.cookie_encrypted = encrypt(body.sso_cookie)
     c.last_test_ok = None
     db.commit()
-    audit.record(db, admin.username, "connection.updated", c.name, secret_changed=bool(body.secret))
+    audit.record(db, admin.username, "connection.updated", c.name, secret_changed=bool(body.secret),
+                 sso_cookie_changed=bool(body.sso_cookie or body.clear_sso_cookie))
     return conn_out(c)
 
 
@@ -142,13 +165,15 @@ async def test_saved(conn_id: int, admin: User = Depends(require(Perm.MANAGE_INT
 async def test_unsaved(body: ConnectionIn, conn_id: int | None = None,
                        _: User = Depends(require(Perm.MANAGE_INTEGRATIONS)), db: Session = Depends(get_db)):
     """Test form values before saving. If editing and the secret is blank, the stored secret is used."""
-    secret = body.secret
-    if not secret and conn_id:
-        existing = db.get(Connection, conn_id)
-        secret = decrypt(existing.secret_encrypted) if existing else None
+    secret, cookie = body.secret, body.sso_cookie
+    existing = db.get(Connection, conn_id) if conn_id else None
+    if existing:
+        secret = secret or decrypt(existing.secret_encrypted)
+        if not cookie and not body.clear_sso_cookie:
+            cookie = decrypt(existing.cookie_encrypted)
     ok, msg = await _test(ConnectionConfig(name=body.name, kind=body.kind, base_url=body.base_url,
                                            username=body.username, secret=secret, verify_ssl=body.verify_ssl,
-                                           options=body.options))
+                                           options=body.options, sso_cookie=cookie))
     return {"ok": ok, "message": msg}
 
 
@@ -170,6 +195,7 @@ def get_llm(_: User = Depends(require(Perm.VIEW)), db: Session = Depends(get_db)
             "suggested_models": {
                 "anthropic": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
                 "openai_compatible": ["llama3.1:70b", "qwen2.5:32b"],
+                "vscode_lm": ["auto", "claude-sonnet-4", "gpt-4.1", "gpt-4o"],
             },
             "allow_write_actions": get_settings().allow_write_actions}
 
