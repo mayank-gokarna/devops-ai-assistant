@@ -10,6 +10,24 @@ It is **read-only by design**. The assistant cannot trigger builds, sync applica
 repositories. It can only *propose* an action, which a human must approve. On top of that, execution is
 switched off server-wide unless you enable it.
 
+<p align="center">
+  <img src="docs/media/demo.gif" alt="Demo: the AI investigates a failing Jenkins build, then the console log and Argo CD drift views" width="100%">
+</p>
+<p align="center"><sub>One click on <b>✦ Analyze</b>: the AI calls Jenkins, Git and Argo CD tools, then explains the root cause and suggests a fix. (Sample data.)</sub></p>
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/media/dashboard.png" alt="Dashboard"><p align="center"><b>Dashboard</b>: failing jobs, unhealthy apps and recent commits</p></td>
+    <td width="50%"><img src="docs/media/ai-investigation.png" alt="AI investigation"><p align="center"><b>AI investigation</b>: visible tool trace and a structured root-cause report</p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/media/jenkins-log.png" alt="Jenkins console log"><p align="center"><b>Jenkins</b>: log viewer that highlights errors and jumps to them</p></td>
+    <td width="50%"><img src="docs/media/argocd-drift.png" alt="Argo CD drift"><p align="center"><b>Argo CD</b>: field-level drift between Git and the live cluster</p></td>
+  </tr>
+</table>
+
 ---
 
 ## Features
