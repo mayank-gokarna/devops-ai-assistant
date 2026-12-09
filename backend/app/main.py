@@ -21,6 +21,7 @@ from .config import get_settings
 from .db import SessionLocal, User, init_db
 from .integrations.base import IntegrationError
 from .logging_config import configure_logging, get_logger
+from .mcp_server import MCPHttpApp
 from .security.auth import Role, hash_password
 
 settings = get_settings()
@@ -44,13 +45,17 @@ def bootstrap_admin() -> None:
                   f"Password: {password}  (change it after first login) ***\n", flush=True)
 
 
+mcp_http = MCPHttpApp()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
     bootstrap_admin()
     log.info("app.started", version=__version__, env=settings.environment,
              write_actions=settings.allow_write_actions)
-    yield
+    async with mcp_http.run():  # the MCP endpoint's session manager lives as long as the app
+        yield
 
 
 app = FastAPI(title=settings.app_name, version=__version__, lifespan=lifespan,
@@ -90,6 +95,9 @@ def health():
 
 for r in (auth.router, integrations.router, explore.router, chat.router, admin.router):
     app.include_router(r)
+
+# MCP endpoint (Streamable HTTP) for external AI clients; same JWT as the API. See app/mcp_server.py.
+app.mount("/mcp", mcp_http)
 
 # Serve the built React app (single-container deployment).
 static_dir: Path | None = settings.static_dir
