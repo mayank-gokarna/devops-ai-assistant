@@ -6,6 +6,12 @@ A standalone web app that connects to **Jenkins**, **GitHub**, **Argo CD**, **AW
 correlates build failures, code changes and deployment events, explains errors in plain English, and
 suggests fixes.
 
+Under the hood it is a **multi-agent system orchestrated with LangGraph**: a supervisor agent plans the
+investigation, specialist agents (CI, code, deployment, cloud, tickets) gather evidence in parallel with
+their own tools, and a synthesizer writes the answer. The same tools are also served over **MCP (Model
+Context Protocol)**, so Claude Desktop, Claude Code, Cursor or your own agents can use them directly.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design and its trade-offs.
+
 It is **read-only by design**. The assistant cannot trigger builds, sync applications or change
 repositories. It can only *propose* an action, which a human must approve. On top of that, execution is
 switched off server-wide unless you enable it.
@@ -13,14 +19,14 @@ switched off server-wide unless you enable it.
 <p align="center">
   <img src="docs/media/demo.gif" alt="Demo: the AI investigates a failing Jenkins build, then the console log and Argo CD drift views" width="100%">
 </p>
-<p align="center"><sub>One click on <b>✦ Analyze</b>: the AI calls Jenkins, Git and Argo CD tools, then explains the root cause and suggests a fix. (Sample data.)</sub></p>
+<p align="center"><sub>One click on <b>✦ Analyze</b>: the supervisor sends the CI, Code and Deployment agents to work in parallel, asks a follow-up in round 2, and the synthesizer explains the root cause and the fix. (Sample data.)</sub></p>
 
 ## Screenshots
 
 <table>
   <tr>
     <td width="50%"><img src="docs/media/dashboard.png" alt="Dashboard"><p align="center"><b>Dashboard</b>: failing jobs, unhealthy apps and recent commits</p></td>
-    <td width="50%"><img src="docs/media/ai-investigation.png" alt="AI investigation"><p align="center"><b>AI investigation</b>: visible tool trace and a structured root-cause report</p></td>
+    <td width="50%"><img src="docs/media/ai-investigation.png" alt="Multi-agent investigation"><p align="center"><b>Multi-agent investigation</b>: the supervisor's plan and each agent's tool calls</p></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/media/jenkins-log.png" alt="Jenkins console log"><p align="center"><b>Jenkins</b>: log viewer that highlights errors and jumps to them</p></td>
@@ -35,7 +41,8 @@ switched off server-wide unless you enable it.
 | Area | What you get |
 |---|---|
 | **Dashboard** | Failing/unstable Jenkins jobs, Argo CD apps that are out of sync or unhealthy, recent builds and commits, and an "Analyze" button on each item |
-| **AI Assistant (chat)** | Streaming answers, a visible tool trace (each API call the AI made and what it returned), saved investigations, and suggested prompts |
+| **AI Assistant (chat)** | Multi-agent investigations: the supervisor's plan, a live card per specialist agent with every tool call it made and what came back, a streamed final answer, saved investigations and suggested prompts |
+| **MCP server** | All read-only tools over MCP: stdio for local clients (Claude Desktop, Claude Code, Cursor) and Streamable HTTP at `/mcp` with the app's JWT login, role checks and audit log |
 | **Jenkins** | Jobs (folders flattened), build history, pipeline stages, failed stage, build causes, revision and changesets, parameters (passwords masked), and a full console **log viewer** that highlights errors and warnings, filters, jumps to a line and downloads |
 | **Git** | Repo and branch selectors, commits, pull/merge requests, per-file diffs, and **risk tags** (pipeline, container, k8s, helm, dependencies, config, secret material) |
 | **Argo CD** | Apps with sync and health, failed sync resources, conditions, resources, deployment history, Kubernetes events, and **drift** (field-level diff of Git vs live) |
@@ -46,22 +53,36 @@ switched off server-wide unless you enable it.
 | **Approvals** | Human-in-the-loop queue for state-changing actions |
 | **Security** | Encrypted credentials (Fernet), JWT auth, RBAC (viewer / operator / admin), audit log, structured JSON logs with secret redaction |
 
-### How the AI investigates
+### How the AI investigates: a supervisor and specialist agents
 
-The model gets about 20 read-only tools, for example `jenkins_analyze_build`, `jenkins_get_console`,
-`git_compare`, `git_get_pull_request`, `argocd_get_app`, `argocd_get_events`, `argocd_get_drift` and
-`build_incident_timeline`. It decides which ones to call and runs independent calls in parallel. A
-typical investigation of a failed build:
+```mermaid
+flowchart LR
+    Q([Engineer's question]) --> S{{Supervisor<br/>plans, no tools}}
+    S -- "Send (parallel)" --> CI[CI agent<br/>Jenkins, JFrog]
+    S -- "Send (parallel)" --> CODE[Code agent<br/>GitHub]
+    S -- "Send (parallel)" --> DEP[Deployment agent<br/>Argo CD, timeline]
+    S -. if connected .-> CLOUD[Cloud agent<br/>AWS]
+    S -. if connected .-> TIX[Tickets agent<br/>Jira]
+    CI & CODE & DEP & CLOUD & TIX -- findings --> S
+    S -- "done, or after round 2" --> SYN[Synthesizer<br/>writes the answer] --> A([Streamed answer])
+```
 
-1. Analyse the build: find the failed stage and the first real error, using line numbers in the log.
-2. Find the last successful build, then `git_compare` the good and bad revisions and inspect risky
-   changes.
-3. Check whether the revision was deployed: Argo CD history, sync result, events and drift.
-4. Answer with **Summary → Root cause (with confidence) → Evidence → Suggested fix → Next steps**.
+The flow is a [LangGraph](https://langchain-ai.github.io/langgraph/) state graph (`backend/app/ai/multi_agent.py`):
+
+1. **Supervisor** reads the question, the conversation so far and which systems are connected, and returns
+   a JSON plan: which specialists to run and exactly what each should find out.
+2. **Specialists run in parallel** (LangGraph `Send` fan-out). Each is a tool-use agent loop with its own
+   prompt and **only its own domain's tools**, 4 to 12 instead of 37, which keeps tool choice accurate.
+3. Their reports go back to the supervisor, which either finishes or sends **follow-up tasks** that depend
+   on what was found (for example, the CI agent found the failing revision, so the Code agent inspects that
+   commit). The graph is capped at two rounds, so it always ends.
+4. **Synthesizer** merges the findings into **Summary → Root cause (with confidence) → Evidence → Suggested
+   fix → Next steps**, and streams it to the UI.
 
 Large logs are not sent in full. A deterministic scanner indexes errors and warnings with line numbers,
-and the model pages through the raw log only where needed. When a tool result is cut, it says so
-explicitly.
+and agents page through the raw log only where needed. When a tool result is cut, it says so explicitly.
+One failing agent (a timeout, a missing permission) does not stop the others; its error becomes part of
+the findings.
 
 ---
 
@@ -119,6 +140,39 @@ To serve the built UI from the backend without Docker, run `npm run build` and s
 `DEVOPS_STATIC_DIR=../frontend/dist`.
 
 ---
+
+## Use the tools from any MCP client
+
+The assistant's 37 read-only tools are also an MCP server, so other AI clients can investigate with them.
+Credentials stay on this server; the client only sees tool results. `propose_action` is not exposed.
+
+**Local clients (stdio).** The process acts as an existing app user, so that user's role and the audit log
+apply. With Docker, point the client at the running container. Claude Desktop
+(`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "devops-ai": {
+      "command": "docker",
+      "args": ["exec", "-i", "devops-ai-assistant", "python", "-m", "app.mcp_server", "--user", "admin"]
+    }
+  }
+}
+```
+
+Claude Code:
+
+```bash
+claude mcp add devops-ai -- docker exec -i devops-ai-assistant python -m app.mcp_server --user admin
+```
+
+Without Docker, run `python -m app.mcp_server --user admin` from `backend/` with its virtualenv, and set
+`DEVOPS_DATA_DIR` to the app's data directory.
+
+**Remote clients (Streamable HTTP).** The running app serves MCP at `http://<host>:8000/mcp/`. Send the
+same token the UI uses (`POST /api/auth/login`) as `Authorization: Bearer <token>`. Requests without a
+valid token get `401`.
 
 ## Running inside VS Code with your GitHub Copilot subscription
 
@@ -217,9 +271,10 @@ Four layers stop accidental changes:
 
 1. **Integration clients** refuse any non-GET HTTP request. The only exception is the explicitly
    whitelisted write methods (`trigger_build`, `sync_app`), and only the approval executor calls them.
-2. **The AI has no write tools.** `propose_action` only stores a *pending* request. The system prompt
-   tells the model never to claim it executed anything, and to treat log, commit and PR text as data,
-   not instructions (protection against prompt injection).
+2. **The AI has no write tools.** `propose_action` only stores a *pending* request, and only the CI and
+   Deployment agents have it; MCP clients do not get it at all. Every agent's prompt tells it never to claim
+   it executed anything, and to treat log, commit and PR text as data, not instructions (protection against
+   prompt injection). Each specialist can only call its own domain's tools.
 3. **Human approval.** An operator or admin must approve each action in the **Approvals** page, with a
    confirmation dialog.
 4. **Server kill-switch.** Unless `DEVOPS_ALLOW_WRITE_ACTIONS=true`, an approved action is recorded as
@@ -248,8 +303,12 @@ Implementation notes for the Claude provider (`backend/app/ai/providers/anthropi
 - It uses adaptive thinking, and a summary of the model's reasoning is streamed to the UI.
 - Prompt caching is automatic. The system prompt and tools are static, so repeated turns reuse the
   cached prefix.
-- The conversation history is append-only. Full assistant content is stored and replayed unchanged on
-  the next turn.
+- Within a turn, each agent's own message history is append-only: full assistant content (thinking
+  blocks included) is replayed unchanged on every tool-use iteration.
+- Across turns, the session keeps the questions and final answers as plain text, which every provider
+  understands, so switching provider no longer resets a conversation.
+- The supervisor and synthesizer run without tools; each specialist gets only its domain's tools. The
+  multi-agent graph works with every provider, because it calls the same `run_turn` interface.
 
 ## Configuration reference
 
@@ -282,8 +341,10 @@ All settings are environment variables with the prefix `DEVOPS_` (see `.env.exam
                 │ REST + SSE (JWT)
 ┌───────────────▼──────────── FastAPI ───────────────────┐
 │ api/        auth+RBAC · integrations · explore · chat  │
-│ ai/         agent loop · tools (read-only) · prompts   │
+│ ai/         LangGraph multi-agent graph · tools        │
+│             (read-only) · prompts per agent            │
 │             providers/ anthropic · openai_compatible   │
+│ mcp_server  MCP over stdio and Streamable HTTP (/mcp)  │
 │ integrations/ jenkins · git (github) · argocd ·        │
 │               aws · jira · jfrog                       │
 │             log_analysis · registry                    │
@@ -303,7 +364,9 @@ backend/app/
   security/             crypto.py, auth.py (JWT, roles → permissions)
   integrations/         base.py (read-only HTTP guard), jenkins.py, git.py, argocd.py,
                         log_analysis.py, registry.py
-  ai/                   agent.py, tools.py, prompts.py, providers/
+  ai/                   agent.py (chat turn), multi_agent.py (LangGraph supervisor/specialists/
+                        synthesizer), tools.py, prompts.py, providers/
+  mcp_server.py         MCP server (stdio + Streamable HTTP), reuses ai/tools.py
   services/             connections.py, actions.py, audit.py, app_settings.py
   api/                  auth.py, integrations.py, explore.py, chat.py, admin.py
 frontend/src/
@@ -315,6 +378,9 @@ frontend/src/
 - **A new integration** (e.g. GitHub Actions, Bitbucket, Prometheus): subclass `BaseIntegration` in
   `integrations/` with GET-only methods, add it to `REGISTRY` and `KIND_METADATA` in `registry.py` (the
   Integrations form is generated from this metadata), and expose tools in `ai/tools.py`.
+- **A new specialist agent**: add a `Specialist` (key, connection kinds, focus, tool names) to
+  `SPECIALISTS` in `ai/multi_agent.py` and a guidance paragraph in `ai/prompts.py`. The supervisor sees it
+  automatically when a matching connection exists.
 - **A new LLM provider**: implement `LLMProvider.run_turn` / `check` and register it in
   `ai/providers/__init__.py`.
 - **A new approvable action**: add an entry to `ACTIONS` in `services/actions.py`, and list the client
@@ -334,6 +400,7 @@ GET  /api/argocd/apps|app|drift              GET  /api/timeline
 GET/POST /api/chat/sessions                  POST /api/chat/sessions/{id}/messages  (SSE)
 GET  /api/actions                            POST /api/actions/{id}/decision
 GET  /api/audit                              GET/POST/PUT/DELETE /api/users
+POST /mcp/   MCP Streamable HTTP endpoint (Bearer JWT)
 ```
 
 ## Production checklist
