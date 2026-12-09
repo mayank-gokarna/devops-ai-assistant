@@ -205,3 +205,20 @@ tr.clickable:hover, tr.selected { background: var(--panel-2); }
   .page { padding: 16px; }
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
 }
+
+/* multi-agent board */
+.agent-board { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.agent-round { display: flex; flex-direction: column; gap: 8px; }
+.supervisor-line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; }
+.supervisor-line .plan-text { color: var(--text); }
+.agent-chip { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; font-weight: 600; padding: 1px 8px;
+  border-radius: 999px; background: var(--accent-weak); color: var(--accent); white-space: nowrap; }
+.agent-chip.supervisor { background: var(--info-weak); color: var(--info); }
+.agent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px; }
+.agent-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; background: var(--panel); }
+.agent-card.running { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-weak); }
+.agent-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.agent-task { font-size: 12.5px; color: var(--muted); margin: 4px 0 6px; }
+.agent-card .tool-trace { margin: 0; }
+.agent-report { margin-top: 4px; font-size: 13px; }
+.agent-report summary { cursor: pointer; }
