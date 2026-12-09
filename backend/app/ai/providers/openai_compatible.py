@@ -43,7 +43,9 @@ class OpenAICompatibleProvider(LLMProvider):
         async with self._client() as c:
             for _ in range(self.cfg.max_tool_iterations):
                 body = {"model": self.cfg.model, "messages": [{"role": "system", "content": system}, *messages],
-                        "tools": fn_tools, "max_tokens": min(self.cfg.max_tokens, 16000)}
+                        "max_tokens": min(self.cfg.max_tokens, 16000)}
+                if fn_tools:  # some servers reject an empty tools list
+                    body["tools"] = fn_tools
                 r = await c.post("/chat/completions", json=body)
                 if r.status_code >= 400:
                     raise RuntimeError(f"LLM endpoint error {r.status_code}: {r.text[:300]}")

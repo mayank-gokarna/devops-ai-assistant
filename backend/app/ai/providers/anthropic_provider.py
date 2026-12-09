@@ -63,10 +63,11 @@ class AnthropicProvider(LLMProvider):
             model=model,
             max_tokens=self.cfg.max_tokens,
             system=system,
-            tools=self._tool_defs(tools),
             messages=messages,
             cache_control={"type": "ephemeral"},
         )
+        if tools:  # the supervisor and synthesizer agents run without tools
+            kwargs["tools"] = self._tool_defs(tools)
         if not model.startswith(_LEGACY_PREFIXES):
             kwargs["thinking"] = {"type": "adaptive", "display": "summarized"}
             kwargs["output_config"] = {"effort": self.cfg.effort}
@@ -152,6 +153,8 @@ def friendly_error(exc: Exception) -> str:
 
     if isinstance(exc, BridgeError):
         return str(exc)
+    if isinstance(exc, TypeError) and "authentication method" in str(exc):
+        return "No Anthropic API key is set. Add one under Integrations -> AI Model, or set ANTHROPIC_API_KEY."
     if isinstance(exc, anthropic.AuthenticationError):
         return "Anthropic API key is invalid. Update it under Integrations -> AI Model."
     if isinstance(exc, anthropic.PermissionDeniedError):
